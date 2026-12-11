@@ -1,0 +1,152 @@
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rpi-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python, CLI and API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.3"
+          enable-cache: true
+      - run: |
+          uv sync --locked
+          uv run --locked ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked pytest tests/unit --cov --cov-report=term-missing
+          uv build --wheel --no-sources
+      - name: Bundle the locked sensor protocol wheel
+        run: |
+          python - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          from urllib.request import urlopen
+          import tomllib
+
+          packages = tomllib.loads(Path("uv.lock").read_text())["package"]
+          package = next(item for item in packages if item["name"] == "yukimiru-client")
+          artifact, = package["wheels"]
+          with urlopen(artifact["url"], timeout=30) as response:
+              wheel = response.read()
+          if f"sha256:{sha256(wheel).hexdigest()}" != artifact["hash"]:
+              raise SystemExit("Locked wheel checksum mismatch")
+          Path("dist", artifact["url"].rsplit("/", 1)[-1]).write_bytes(wheel)
+          PY
+      - name: Run the installed CLI end to end without IP sockets
+        run: |
+          bin="$RUNNER_TEMP/rpi-emu-test/bin"
+          uv venv "$RUNNER_TEMP/rpi-emu-test"
+          UV_OFFLINE=1 uv pip install --no-index --find-links dist --python "$bin/python" rpi-emulator
+          RPI_EMULATOR_E2E_EXE="$bin/rpi-emulator" uv run --locked pytest tests/e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels
+          path: dist/*.whl
+          if-no-files-found: error
+
+  web:
+    name: Web coverage, build and browser E2E
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run test:coverage
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: docker compose up --detach --build --wait
+        working-directory: .
+      - run: npm run test:e2e
+      - name: Copy the browser-tested assets
+        working-directory: .
+        run: |
+          mkdir -p release
+          docker compose cp emulator:/app/web/dist release/site
+          test -f release/site/index.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: release/site/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && hashFiles('web/coverage/coverage-summary.json', 'web/playwright-report/index.html') != '' }}
+        with:
+          name: web-test-reports
+          path: |
+            web/coverage/
+            web/playwright-report/
+          retention-days: 14
+      - name: Stop the workbench
+        if: ${{ always() }}
+        working-directory: .
+        run: docker compose down
+
+  deliver:
+    name: Release the workbench and CLI
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [python, web]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels
+          path: bundle/wheels
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: bundle/site
+      - name: Publish the tested bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="workbench-${GITHUB_SHA:0:12}"
+          test -f bundle/site/index.html
+          tar -czf rpi-emulator.tar.gz -C bundle .
+          sha256sum rpi-emulator.tar.gz > rpi-emulator.tar.gz.sha256
+          if names=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
+            for file in rpi-emulator.tar.gz rpi-emulator.tar.gz.sha256; do
+              if ! grep -Fxq "$file" <<< "$names"; then
+                gh release upload "$tag" "$file" --repo "$GITHUB_REPOSITORY"
+              fi
+            done
+          else
+            gh release create "$tag" rpi-emulator.tar.gz rpi-emulator.tar.gz.sha256 \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "GPIO Workbench ${GITHUB_SHA:0:12}" \
+              --notes "Browser-tested workbench and offline Python wheels."
+          fi

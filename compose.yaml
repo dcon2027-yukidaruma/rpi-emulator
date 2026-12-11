@@ -1,0 +1,14 @@
+services:
+  emulator:
+    build: .
+    ports:
+      - "127.0.0.1:${EMU_PORT:-4173}:8765"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/catalog').close()"
+      interval: 5s
+      timeout: 3s
+      retries: 10
