@@ -20,7 +20,7 @@ def parser():
     fixture.add_argument("--preset", choices=PRESETS, default="normal")
     simulator = sub.add_parser("simulate", help="validate a virtual GPIO wiring scenario")
     capture = sub.add_parser(
-        "capture", help="run the Python logger and save to virtual microSD"
+        "capture", help="save an offline scenario simulation to a host directory"
     )
     capture.add_argument("--sd", type=Path, default=sd_directory())
     for action in (simulator, capture):

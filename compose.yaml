@@ -1,12 +1,13 @@
 services:
   emulator:
     build: .
+    stop_grace_period: 20s
     ports:
       - "127.0.0.1:${EMU_PORT:-4173}:8765"
     environment:
-      RPI_EMULATOR_SD: /data/microsd
+      RPI_EMULATOR_PI4: /data/pi4
     volumes:
-      - microsd:/data/microsd
+      - pi4:/data/pi4
     healthcheck:
       test:
         - CMD
@@ -18,4 +19,4 @@ services:
       retries: 10
 
 volumes:
-  microsd:
+  pi4:

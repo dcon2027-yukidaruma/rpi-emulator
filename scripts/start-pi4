@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+docker compose up --detach --build --wait
+if docker compose exec -T emulator test -f /data/pi4/boot.json; then
+    exit 0
+fi
+
+available_kib=$(df -Pk . | awk 'NR == 2 {print $4}')
+if [ "$available_kib" -lt 6291456 ]; then
+    printf '%s
+' 'The Pi 4 setup needs at least 6 GiB free on the Docker host.' >&2
+    exit 1
+fi
+
+docker compose exec -T emulator /app/.venv/bin/python -m rpi_emulator.pi4_image --state /data/pi4

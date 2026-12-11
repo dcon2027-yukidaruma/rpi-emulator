@@ -356,15 +356,18 @@ export function App() {
                       );
                     }}
                   >
-                    検証する
+                    配線を検証
                   </Button>
                   <Button
                     className="run-button"
                     disabled={busy || recording}
+                    aria-busy={recording}
                     onClick={() => void runRecording()}
                   >
                     <Play size={16} aria-hidden="true" />{" "}
-                    {recording ? "計測・保存中…" : "Python で計測・保存"}
+                    {recording
+                      ? "Pi 4 起動・計測中…"
+                      : "Pi 4 で UART 計測・保存"}
                   </Button>
                 </div>
               </div>
@@ -573,7 +576,7 @@ export function App() {
                   </>
                 ) : (
                   <p className="inspector-empty">
-                    「検証する」でセンサーの応答を確認できます。
+                    「配線を検証」で模擬応答とピン割り当てを確認できます。
                   </p>
                 )}
               </>

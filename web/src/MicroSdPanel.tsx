@@ -72,7 +72,7 @@ export function MicroSdPanel({ saved }: { saved: Capture | null }) {
           <HardDrive size={17} />
         </span>
         <div>
-          <h2 id="sd-title">仮想 microSD</h2>
+          <h2 id="sd-title">Pi 4 の microSD</h2>
           {saved && <p role="status">計測結果を保存しました</p>}
         </div>
       </div>
@@ -114,17 +114,26 @@ export function MicroSdPanel({ saved }: { saved: Capture | null }) {
             <p className="storage-size">{sizeFormat.format(file.size)}</p>
           )}
           {record ? (
-            <pre
-              className="reading storage-record"
-              tabIndex={0}
-              aria-label="保存した計測データ"
-            >
-              {JSON.stringify(
-                { recorded_at: record.recorded_at, readings: record.readings },
-                null,
-                2,
-              )}
-            </pre>
+            <>
+              <p aria-label="計測したゲスト">
+                {record.guest.model} · {record.guest.root_device}
+              </p>
+              <pre
+                className="reading storage-record"
+                tabIndex={0}
+                aria-label="保存した計測データ"
+              >
+                {JSON.stringify(
+                  {
+                    recorded_at: record.recorded_at,
+                    readings: record.readings,
+                    guest: record.guest,
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
+            </>
           ) : (
             !previewError && <p role="status">計測データを読み込み中…</p>
           )}
@@ -136,7 +145,8 @@ export function MicroSdPanel({ saved }: { saved: Capture | null }) {
         </>
       ) : files ? (
         <p>
-          「Python で計測・保存」を押すと、ここに計測ファイルが追加されます。
+          「Pi 4 で UART 計測・保存」で SEN0598 の結果をゲストの microSD
+          に書き込みます。
         </p>
       ) : (
         !listError && <p role="status">保存ファイルを読み込み中…</p>

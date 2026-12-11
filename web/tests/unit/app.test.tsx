@@ -111,6 +111,15 @@ const stored: Capture = {
     modified_at: "2026-12-11T00:00:00Z",
   },
   recorded_at: "2026-12-11T00:00:00Z",
+  guest: {
+    model: "Raspberry Pi 4 Model B",
+    os: "Raspberry Pi reference 2026-12-11",
+    kernel: "6.18",
+    boot_id: "test-boot",
+    root_device: "/dev/mmcblk1p2",
+    root_filesystem: "ext4",
+    uart_device: "/dev/ttyS0",
+  },
   readings: { uart: { status: "ok", values: { distance_mm: 1953 } } },
 };
 
@@ -135,7 +144,7 @@ it("loads the wiring diagram, validates a preset, and reports faults", async () 
   expect(screen.getByRole("status").textContent).toContain("読み込み中");
   await screen.findByText("2 部品 · 4 本の信号線");
   expect(canvas.stroke).toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "検証する" }));
+  fireEvent.click(screen.getByRole("button", { name: "配線を検証" }));
   await screen.findByText("2 / 2 正常");
   expect(screen.getByLabelText("選択中のセンサー結果").textContent).toContain(
     "16000",
@@ -148,7 +157,7 @@ it("loads the wiring diagram, validates a preset, and reports faults", async () 
   fireEvent.click(
     within(part).getByRole("button", { name: "SEN0598 を選択または移動" }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "検証する" }));
+  fireEvent.click(screen.getByRole("button", { name: "配線を検証" }));
   await screen.findByText("1 / 2 正常");
   expect(screen.getByLabelText("選択中のセンサー結果").textContent).toContain(
     "expected GPIO14",
@@ -281,7 +290,9 @@ it("runs the Python logger and reads existing microSD files", async () => {
   fireEvent.click(screen.getByRole("button", { name: /^microSD$/ }));
   const preview = await screen.findByLabelText("保存した計測データ");
   expect(preview.textContent).toContain("1953");
-  fireEvent.click(screen.getByRole("button", { name: "Python で計測・保存" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Pi 4 で UART 計測・保存" }),
+  );
   await screen.findByText("計測結果を保存しました");
   expect(
     api.mock.calls.find(([path]) => path === "/api/capture")?.[1]?.body,
@@ -306,7 +317,7 @@ it("shows the microSD empty state and allows retry after a list failure", async 
   api.mockReturnValueOnce(Response.json({ files: [] }));
   fireEvent.click(screen.getByRole("button", { name: "再試行" }));
   await screen.findByText(
-    "「Python で計測・保存」を押すと、ここに計測ファイルが追加されます。",
+    "「Pi 4 で UART 計測・保存」で SEN0598 の結果をゲストの microSD に書き込みます。",
   );
   api.mockReturnValueOnce(
     Response.json(
@@ -314,7 +325,9 @@ it("shows the microSD empty state and allows retry after a list failure", async 
       { status: 500 },
     ),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Python で計測・保存" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Pi 4 で UART 計測・保存" }),
+  );
   await screen.findByText("仮想 microSD に保存できませんでした。");
 });
 

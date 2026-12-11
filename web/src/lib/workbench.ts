@@ -23,7 +23,20 @@ export type Reading =
   | { status: "disconnected" | "wiring_error" | "read_error"; error: string };
 export type Report = Record<string, Reading>;
 export type SdFile = { name: string; size: number; modified_at: string };
-export type Recording = { recorded_at: string; readings: Report };
+export type GuestInfo = {
+  model: string;
+  os: string;
+  kernel: string;
+  boot_id: string;
+  root_device: string;
+  root_filesystem: string;
+  uart_device: string;
+};
+export type Recording = {
+  recorded_at: string;
+  readings: Report;
+  guest: GuestInfo;
+};
 export type Capture = Recording & { file: SdFile };
 
 export const stage = { width: 840, height: 711 };

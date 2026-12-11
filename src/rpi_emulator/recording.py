@@ -2,15 +2,12 @@
 
 import json
 import os
-import re
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 from yukimiru.sensors import Reader, collect
-
-_RECORD_NAME = re.compile(r"readings-\d{8}T\d{6}Z-[0-9a-f]{32}\.json")
 
 
 def sd_directory():
@@ -24,27 +21,6 @@ def _metadata(file: Path):
         "size": stat.st_size,
         "modified_at": datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(),
     }
-
-
-def saved_files(directory: Path):
-    try:
-        files = [
-            _metadata(file)
-            for file in directory.iterdir()
-            if _RECORD_NAME.fullmatch(file.name) and not file.is_symlink() and file.is_file()
-        ]
-    except FileNotFoundError:
-        return []
-    return sorted(
-        files, key=lambda entry: (entry["modified_at"], entry["name"]), reverse=True
-    )
-
-
-def record_path(directory: Path, filename: str):
-    file = directory / filename
-    if not _RECORD_NAME.fullmatch(filename) or file.is_symlink() or not file.is_file():
-        raise FileNotFoundError(filename)
-    return file
 
 
 def record_sensors(reader: Reader, sensor_ids: list[str], directory: Path):

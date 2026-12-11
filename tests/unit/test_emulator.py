@@ -88,3 +88,10 @@ def test_open_no_response_and_collision():
         "ads1115": "read_error",
         "uart": "disconnected",
     }
+
+
+def test_offline_capture_remains_distinct_from_pi4(tmp_path, capsys):
+    assert main(["capture", "--sensor", "uart", "--sd", str(tmp_path), "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    stored = tmp_path / result["file"]["name"]
+    assert json.loads(stored.read_text())["readings"] == result["readings"]

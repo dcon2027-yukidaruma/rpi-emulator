@@ -67,8 +67,8 @@ jobs:
 
   web:
     name: Web coverage, build and browser E2E
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
@@ -87,7 +87,7 @@ jobs:
       - run: npm run test:coverage
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: docker compose up --detach --build --wait
+      - run: ./scripts/start-pi4
         working-directory: .
       - run: npm run test:e2e
       - name: Copy the browser-tested assets

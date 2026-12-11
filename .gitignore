@@ -10,3 +10,5 @@ playwright-report/
 test-results/
 .DS_Store
 .micro-sd/
+
+.pi4/

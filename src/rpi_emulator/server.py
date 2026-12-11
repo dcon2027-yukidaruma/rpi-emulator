@@ -1,15 +1,17 @@
 import argparse
 import json
+import os
+import signal
 from functools import partial
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from yukimiru.sensors import SENSORS, collect, pin_map
+from yukimiru.sensors import SENSORS, SensorError, collect, pin_map
 
 from .emulator import PRESETS, Emulator, example
-from .recording import record_path, record_sensors, saved_files, sd_directory
+from .pi4 import Pi4, Pi4Error
 
 # Header in physical order, top to bottom. Integers are BCM numbers.
 HEADER = (
@@ -73,11 +75,24 @@ def catalog():
     }
 
 
+def sen0598_frame(emulator: Emulator):
+    try:
+        sample = emulator.read("uart")
+    except SensorError:
+        return None
+    if not isinstance(sample, str):
+        return None
+    try:
+        return bytes.fromhex(sample)[:4]
+    except ValueError:
+        return None
+
+
 class Handler(SimpleHTTPRequestHandler):
     timeout = 10
 
-    def __init__(self, *args, sd: Path, **kwargs):
-        self.sd = sd
+    def __init__(self, *args, guest: Pi4, **kwargs):
+        self.guest = guest
         super().__init__(*args, **kwargs)
 
     def send_json(self, payload, status=HTTPStatus.OK):
@@ -105,34 +120,31 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(example(name))
             else:
                 self.send_json({"error": "unknown preset"}, HTTPStatus.NOT_FOUND)
+        elif path == "/api/pi4":
+            self.guest_response("info")
         elif path == "/api/sd":
-            try:
-                files = saved_files(self.sd)
-            except OSError:
-                self.send_json(
-                    {"error": "仮想 microSD を読み込めませんでした。"},
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                )
-                return
-            self.send_json({"files": files})
+            self.guest_response("list")
         elif path.startswith("/api/sd/"):
-            try:
-                record = record_path(self.sd, path.removeprefix("/api/sd/")).read_bytes()
-            except FileNotFoundError:
-                self.send_json(
-                    {"error": "保存ファイルが見つかりません。"}, HTTPStatus.NOT_FOUND
-                )
-            except OSError:
-                self.send_json(
-                    {"error": "仮想 microSD を読み込めませんでした。"},
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                )
-            else:
-                self.send_json_bytes(record)
+            self.guest_response("read", filename=path.removeprefix("/api/sd/"))
         elif path.startswith("/api/"):
             self.send_json({"error": "unknown endpoint"}, HTTPStatus.NOT_FOUND)
         else:
             super().do_GET()
+
+    def guest_response(self, action, **fields):
+        try:
+            result = self.guest.request(action, **fields)
+        except FileNotFoundError:
+            self.send_json({"error": "保存ファイルが見つかりません。"}, HTTPStatus.NOT_FOUND)
+        except Pi4Error as error:
+            self.send_json({"error": str(error)}, HTTPStatus.SERVICE_UNAVAILABLE)
+        else:
+            if action == "read":
+                self.send_json_bytes(result["document"].encode("utf-8"))
+            else:
+                self.send_json(
+                    result, HTTPStatus.CREATED if action == "capture" else HTTPStatus.OK
+                )
 
     def do_POST(self):
         path = urlsplit(self.path).path
@@ -151,49 +163,52 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             scenario = json.loads(self.rfile.read(length))
             emulator = Emulator(scenario)
-            if path == "/api/capture":
-                result = record_sensors(emulator, list(SENSORS), self.sd)
-            else:
-                result = {"readings": collect(emulator, list(SENSORS))}
         except (ValueError, RecursionError) as error:
             self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
             return
         except TimeoutError:
             self.close_connection = True
             return
-        except OSError:
-            self.send_json(
-                {"error": "仮想 microSD に保存できませんでした。"},
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-            )
-            return
-        self.send_json(
-            result, HTTPStatus.CREATED if path == "/api/capture" else HTTPStatus.OK
-        )
+
+        if path == "/api/capture":
+            self.guest_response("capture", frame=sen0598_frame(emulator))
+        else:
+            self.send_json({"readings": collect(emulator, list(SENSORS))})
 
     def list_directory(self, path):
         self.send_error(HTTPStatus.NOT_FOUND)
         return None
 
 
-def make_server(host, port, directory, sd=None):
+def make_server(host, port, directory, guest):
     return ThreadingHTTPServer(
-        (host, port), partial(Handler, directory=str(directory), sd=sd or sd_directory())
+        (host, port), partial(Handler, directory=str(directory), guest=guest)
     )
 
 
 def main():
-    args = argparse.ArgumentParser(description="Serve the local GPIO emulator")
+    args = argparse.ArgumentParser(description="Serve the local Raspberry Pi 4 workbench")
     args.add_argument("--host", default="127.0.0.1")
     args.add_argument("--port", type=int, default=8765)
     args.add_argument("--static", type=Path, default=Path("web/dist"))
-    args.add_argument("--sd", type=Path, default=sd_directory())
+    args.add_argument(
+        "--pi4", type=Path, default=Path(os.environ.get("RPI_EMULATOR_PI4", ".pi4"))
+    )
     options = args.parse_args()
-    with make_server(options.host, options.port, options.static, options.sd) as server:
-        print(
-            f"Raspberry Pi GPIO emulator at http://{options.host}:{options.port}", flush=True
-        )
-        server.serve_forever()
+    guest = Pi4(options.pi4)
+
+    def stop(_signal, _frame):
+        raise SystemExit
+
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        with make_server(options.host, options.port, options.static, guest) as server:
+            print(
+                f"Raspberry Pi workbench at http://{options.host}:{options.port}", flush=True
+            )
+            server.serve_forever()
+    finally:
+        guest.close()
 
 
 if __name__ == "__main__":

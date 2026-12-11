@@ -24,7 +24,7 @@ test("tests the physical pin map and assigns wires by dragging", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "検証する" }).click();
+  await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByText("7 / 7 正常")).toBeVisible();
   await page.getByLabel("配線プリセット").selectOption("empty");
   await expect(page.getByText("0 部品 · 0 本の信号線")).toBeVisible();
@@ -57,7 +57,7 @@ test("tests the physical pin map and assigns wires by dragging", async ({
     page.getByRole("button", { name: "GPIO3 · 物理ピン5", exact: true }),
   );
   await expect(page.getByText("1 部品 · 2 本の信号線")).toBeVisible();
-  await page.getByRole("button", { name: "検証する" }).click();
+  await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByText("1 / 7 正常")).toBeVisible();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText("16000");
 
@@ -95,12 +95,12 @@ test("reports reverse wiring, an open wire, and SEN0598 frame errors", async ({
   await page
     .getByRole("button", { name: "SEN0598 を選択または移動", exact: true })
     .click();
-  await page.getByRole("button", { name: "検証する" }).click();
+  await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText(
     "expected GPIO14",
   );
   await page.getByRole("button", { name: "TX の配線を外す" }).click();
-  await page.getByRole("button", { name: "検証する" }).click();
+  await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText(
     "tx is unconnected",
   );
@@ -108,7 +108,7 @@ test("reports reverse wiring, an open wire, and SEN0598 frame errors", async ({
   await page
     .getByRole("button", { name: "SEN0598 を選択または移動", exact: true })
     .click();
-  await page.getByRole("button", { name: "検証する" }).click();
+  await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText(
     "checksum mismatch",
   );
@@ -116,13 +116,13 @@ test("reports reverse wiring, an open wire, and SEN0598 frame errors", async ({
   const sample = page.getByLabel("仮想センサーの応答（JSON）");
   await sample.fill('"ff 00 14 13"');
   await page.getByRole("button", { name: "応答を反映" }).click();
-  await page.getByRole("button", { name: "検証する" }).click();
+  await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText(
     '"distance_mm": 20',
   );
   await sample.fill('"ff 00 13 12"');
   await page.getByRole("button", { name: "応答を反映" }).click();
-  await page.getByRole("button", { name: "検証する" }).click();
+  await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText(
     "out of range",
   );
@@ -144,7 +144,7 @@ test("round-trips a CLI scenario and follows the system appearance", async ({
     ),
   });
   await expect(page.getByText("1 部品 · 1 本の信号線")).toBeVisible();
-  await page.getByRole("button", { name: "検証する" }).click();
+  await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText(
     '"temperature_c": 125',
   );
@@ -187,22 +187,28 @@ test("round-trips a CLI scenario and follows the system appearance", async ({
   }
 });
 
-test("runs Python, persists normal, faulty, and boundary measurements, and downloads the stored data", async ({
+test("boots Raspberry Pi OS, runs the product over UART, and reads the guest microSD", async ({
   page,
 }) => {
+  test.setTimeout(300_000);
   await page.goto("/");
-  const run = page.getByRole("button", { name: "Python で計測・保存" });
+  const run = page.getByRole("button", { name: "Pi 4 で UART 計測・保存" });
   const preview = page.getByLabel("保存した計測データ");
   const list = page.getByLabel("保存した計測ファイル");
 
   await run.click();
-  await expect(page.getByText("計測結果を保存しました")).toBeVisible();
+  await expect(page.getByText("計測結果を保存しました")).toBeVisible({
+    timeout: 260_000,
+  });
+  await expect(page.getByLabel("計測したゲスト")).toContainText(
+    "Raspberry Pi 4 Model B",
+  );
   await expect(preview).toContainText('"distance_mm": 1953');
   const normal = await list.inputValue();
 
   await page.getByLabel("配線プリセット").selectOption("miswired");
   await run.click();
-  await expect(preview).toContainText('"status": "wiring_error"');
+  await expect(preview).toContainText('"status": "read_error"');
   const fault = await list.inputValue();
 
   await page.getByLabel("配線プリセット").selectOption("normal");
@@ -221,7 +227,7 @@ test("runs Python, persists normal, faulty, and boundary measurements, and downl
   await list.selectOption(normal);
   await expect(preview).toContainText('"distance_mm": 1953');
   await list.selectOption(fault);
-  await expect(preview).toContainText('"status": "wiring_error"');
+  await expect(preview).toContainText('"status": "read_error"');
   await list.selectOption(boundary);
   await expect(preview).toContainText('"distance_mm": 20');
   const downloaded = page.waitForEvent("download");
@@ -229,6 +235,13 @@ test("runs Python, persists normal, faulty, and boundary measurements, and downl
   const download = await downloaded;
   expect(download.suggestedFilename()).toBe(boundary);
   const document = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(document.guest.model).toMatch(/^Raspberry Pi 4 Model B/);
+  expect(document.guest.os).toContain("Raspberry Pi");
+  expect(document.guest.root_device).toMatch(/mmcblk\dp2/);
+  expect(document.guest.root_filesystem).toBe("ext4");
+  expect(Math.abs(Date.now() - Date.parse(document.recorded_at))).toBeLessThan(
+    120_000,
+  );
   expect(document.readings.uart).toMatchObject({
     status: "ok",
     values: { distance_mm: 20 },
