@@ -87,7 +87,7 @@ jobs:
       - run: npm run test:coverage
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: ./scripts/start-pi4
+      - run: sh ./scripts/start-pi4
         working-directory: .
       - run: npm run test:e2e
       - name: Copy the browser-tested assets

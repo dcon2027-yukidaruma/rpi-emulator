@@ -7,10 +7,10 @@ Raspberry Pi 4 の QEMU ゲストと、ユキミルのセンサー配線を編�
 ```bash
 git clone https://github.com/dcon2027-yukidaruma/rpi-emulator.git
 cd rpi-emulator
-./scripts/start-pi4
+sh ./scripts/start-pi4
 ```
 
-ブラウザーで [127.0.0.1:4173](http://127.0.0.1:4173) を開きます。ホスト側の公開先はローカルループバックです。ポートを変える場合は `EMU_PORT=4180 ./scripts/start-pi4` を使います。
+ブラウザーで [127.0.0.1:4173](http://127.0.0.1:4173) を開きます。ホスト側の公開先はローカルループバックです。ポートを変える場合は `EMU_PORT=4180 sh ./scripts/start-pi4` を使います。
 
 初回は SHA-256 を固定した Raspberry Pi OS Lite 64-bit の公式イメージ（2026-12-11、約524 MiB）を取得します。準備には Docker ホストの空き容量が一時的に6 GiB以上必要です。展開は疎なファイルに行い、最後に4 GiBの仮想容量を持つ圧縮 QCOW2 に変換して、一時ファイルとダウンロードを削除します。OS や SD イメージを Docker イメージや GitHub Releases に同梱しません。
 
@@ -62,7 +62,7 @@ CLI の `simulate` と `capture` はホスト上で動く配線検証です。CL
 
 従来の仮想配線 JSON はそのまま読み込めます。エミュレーターは [yukimiru-client](https://github.com/dcon2027-yukidaruma/yukimiru-client) のリリース wheel を固定バージョンとハッシュで取得し、`yukimiru.sensors` の BCM ピン定義、`Reader`、読み取り・デコード処理を直接使います。製品側は実 GPIO を使う `PiReader` を渡し、このリポジトリは仮想配線を使う `Emulator` を渡します。Raspberry Pi OS 上の実行では、配布済みの実機用 CLI をゲスト内から呼び出します。
 
-フロントエンドの開発では、先にルートで `./scripts/start-pi4` を起動し、別の端末で `cd web && npm ci && npm run dev` を実行します。Vite の `/api` はローカルの Docker Compose に転送します。ホストに `qemu-system-aarch64`、`qemu-img`、`mcopy`、`fdtput` がある場合は `uv run python -m rpi_emulator.pi4_image` で `.pi4` を準備し、`uv run python -m rpi_emulator.server --port 4173` でも起動できます。
+フロントエンドの開発では、先にルートで `sh ./scripts/start-pi4` を起動し、別の端末で `cd web && npm ci && npm run dev` を実行します。Vite の `/api` はローカルの Docker Compose に転送します。ホストに `qemu-system-aarch64`、`qemu-img`、`mcopy`、`fdtput` がある場合は `uv run python -m rpi_emulator.pi4_image` で `.pi4` を準備し、`uv run python -m rpi_emulator.server --port 4173` でも起動できます。
 
 ## CI/CD と配布
 
