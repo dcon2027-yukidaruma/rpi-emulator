@@ -66,7 +66,21 @@ CLI の `simulate` と `capture` はホスト上で動く配線検証です。CL
 
 ## CI/CD と配布
 
-GitHub Actions は整形、lint、Python と Web のテスト、Vite の型チェックとビルド、Docker Compose 上での Playwright E2E を実行します。Web はアプリケーションコードの文・行・分岐・関数カバレッジすべてに80%の最低基準を設定しています。テストにはマウスでの配置・移動・接続、断線・逆接、UART 応答の境界、JSON 入出力、システムの外観設定、キャンバスのパンとズーム、配線の付け替え、Raspberry Pi OS 上での実機用 UART 読み取りと、正常値・逆接によるタイムアウト・境界値の microSD 保存および再読み込みを含みます。
+GitHub Actions は、整形、lint、型チェック、ビルド、Python と Web のテストを実行します。Pi 4 のキャッシュにはゲストを初回起動する前の microSD とカーネルを保存します。OS の定義、ゲストブリッジ、Dockerfile またはランナーのアーキテクチャが変わると再準備し、各ジョブはキャッシュのコピーを専用ボリュームで使います。計測結果はそのボリュームに保存されます。
+
+Web のテストは、単体・結合・E2E ごとに文・分岐・関数・行がそれぞれ80%以上必要です。単体は Vitest、結合はブラウザーから Python API まで、E2E はさらに Pi OS ゲストの UART と microSD まで実行します。結合では microSD と UART の応答をテスト内で制御し、読み込み失敗と再試行を検証します。ブラウザーの実行カバレッジは Vite のソースマップで TypeScript に戻し、各スイートのレポートを `web/coverage/` に出力します。
+
+起動済みの Docker Compose を使って、`web/` で次を実行できます。
+
+```bash
+npm ci
+npx playwright install chromium
+npm run test:coverage
+npm run test:integration
+npm run test:e2e
+```
+
+[yukimiru-client の CI](https://github.com/dcon2027-yukidaruma/yukimiru-client/actions) は、テスト対象のコミットから作った wheel を仮想 USB シリアルでゲストへ渡します。その wheel で SEN0598 の通常値・応答タイムアウト・下限値を計測し、microSD への保存と読み戻しを検証します。
 
 全チェックを通過した `main` では、テスト済みの Web ファイルと Python wheel を GitHub Releases に配布します。配布アーカイブの展開先で、Python 3.13 の仮想環境を作成してオフラインでインストールできます。
 

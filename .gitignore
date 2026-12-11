@@ -12,3 +12,4 @@ test-results/
 .micro-sd/
 
 .pi4/
+.pi4-ci/

@@ -7,11 +7,24 @@ if docker compose exec -T emulator test -f /data/pi4/boot.json; then
     exit 0
 fi
 
+# Actions supplies this directory only on a fresh runner. The cache is kept
+# outside the writable guest volume and exported before the guest first boots.
+if [ -n "${PI4_SEED_DIR:-}" ] && [ -f "$PI4_SEED_DIR/seed.tar" ]; then
+    docker compose exec -T emulator tar -xf - -C /data/pi4 < "$PI4_SEED_DIR/seed.tar"
+    printf '%s\n' 'Restored the pre-boot Raspberry Pi OS microSD from cache.'
+    exit 0
+fi
+
 available_kib=$(df -Pk . | awk 'NR == 2 {print $4}')
 if [ "$available_kib" -lt 6291456 ]; then
-    printf '%s
-' 'The Pi 4 setup needs at least 6 GiB free on the Docker host.' >&2
+    printf '%s\n' 'The Pi 4 setup needs at least 6 GiB free on the Docker host.' >&2
     exit 1
 fi
 
 docker compose exec -T emulator /app/.venv/bin/python -m rpi_emulator.pi4_image --state /data/pi4
+if [ -n "${PI4_SEED_DIR:-}" ]; then
+    mkdir -p "$PI4_SEED_DIR"
+    docker compose exec -T emulator tar -cf - -C /data/pi4 \
+        boot.json kernel8.img initramfs8 bcm2711-rpi-4-b.dtb microsd.qcow2 \
+        > "$PI4_SEED_DIR/seed.tar"
+fi

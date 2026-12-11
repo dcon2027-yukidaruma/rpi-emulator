@@ -1,5 +1,7 @@
 """Runs inside Raspberry Pi OS. The product wheel performs the hardware reads."""
 
+import base64
+import hashlib
 import json
 import os
 import platform
@@ -15,6 +17,10 @@ from uuid import uuid4
 
 BOOT = Path("/boot/firmware")
 RECORDS = Path("/var/lib/yukimiru/measurements")
+CHECK_WHEEL = Path("/run/yukimiru-ci")
+WHEEL_NAME = re.compile(r"yukimiru_client-[\w.!+]+-py3-none-any\.whl", re.ASCII)
+MAX_WHEEL = 64 * 1024
+MAX_REQUEST = 128 * 1024
 PREFIX = b"YUKIMIRU "
 NAME = re.compile(r"readings-\d{8}T\d{6}Z-[0-9a-f]{32}\.json")
 
@@ -63,10 +69,25 @@ def metadata(file: Path) -> dict:
     }
 
 
+def stage_wheel(name: str, encoded: str) -> dict:
+    if not WHEEL_NAME.fullmatch(name):
+        raise ValueError("Expected a yukimiru-client wheel filename")
+    data = base64.b64decode(encoded, validate=True)
+    if not 0 < len(data) <= MAX_WHEEL:
+        raise ValueError("Invalid yukimiru-client wheel size")
+    CHECK_WHEEL.mkdir(exist_ok=True)
+    if any(CHECK_WHEEL.iterdir()):
+        raise ValueError("A client wheel is already active in this boot")
+    (CHECK_WHEEL / name).write_bytes(data)
+    return {"wheel_sha256": hashlib.sha256(data).hexdigest()}
+
+
 def capture(sensor_port: Path, info: dict) -> dict:
+    product = list(CHECK_WHEEL.glob("*.whl")) or list(BOOT.glob("yukimiru_client-*.whl"))
+    dependencies = BOOT.glob("pyserial-*.whl")
     environment = {
         **os.environ,
-        "PYTHONPATH": ":".join(str(file) for file in BOOT.glob("*.whl")),
+        "PYTHONPATH": os.pathsep.join(str(path) for path in (*product, *dependencies)),
     }
     command = [
         sys.executable,
@@ -119,6 +140,8 @@ def dispatch(request: dict, sensor_port: Path, info: dict) -> dict:
         return {}
     if action == "info":
         return info
+    if action == "stage-wheel":
+        return stage_wheel(request["name"], request["data"])
     if action == "capture":
         # Pi 4 has no RTC in this configuration and the guest has no network.
         clock_settime_ns(CLOCK_REALTIME, request["clock_ns"])
@@ -161,7 +184,7 @@ def main():
             raise
         link.write(b"\n" + PREFIX + json.dumps({"ready": info}).encode() + b"\n")
         with open(link.fileno(), "rb", closefd=False) as incoming:
-            while line := incoming.readline(4096):
+            while line := incoming.readline(MAX_REQUEST):
                 token = None
                 try:
                     request = json.loads(line)

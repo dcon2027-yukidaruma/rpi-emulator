@@ -176,3 +176,114 @@ def test_guest_persists_the_real_command_output(tmp_path, monkeypatch):
         pi4_guest.dispatch({"action": "read", "filename": "../outside"}, port, info)
     with pytest.raises(ValueError):
         pi4_guest.dispatch({"action": "unknown"}, port, info)
+
+
+def test_guest_selects_the_ci_wheel_for_this_boot(tmp_path, monkeypatch):
+    from base64 import b64encode
+    from hashlib import sha256
+
+    boot = tmp_path / "boot"
+    boot.mkdir()
+    default = boot / "yukimiru_client-0.3.0-py3-none-any.whl"
+    serial = boot / "pyserial-3.5-py2.py3-none-any.whl"
+    for wheel in (default, serial):
+        wheel.touch()
+    volatile = tmp_path / "volatile"
+    monkeypatch.setattr(pi4_guest, "BOOT", boot)
+    monkeypatch.setattr(pi4_guest, "RECORDS", tmp_path / "sd")
+    monkeypatch.setattr(pi4_guest, "CHECK_WHEEL", volatile)
+
+    def product(command, *, env, **kwargs):
+        assert env["PYTHONPATH"].split(pi4_guest.os.pathsep) == [
+            str(volatile / name),
+            str(serial),
+        ]
+        return subprocess.CompletedProcess(command, 0, b'{"readings":{}}')
+
+    monkeypatch.setattr(pi4_guest.subprocess, "run", product)
+    name = "yukimiru_client-0.4.0-py3-none-any.whl"
+    with pytest.raises(ValueError, match="filename"):
+        pi4_guest.stage_wheel("../" + name, "YQ==")
+    with pytest.raises(ValueError, match="size"):
+        pi4_guest.stage_wheel(name, "")
+    data = b"wheel built from the commit under test"
+    encoded = b64encode(data).decode()
+    result = pi4_guest.dispatch(
+        {"action": "stage-wheel", "name": name, "data": encoded}, boot, {}
+    )
+    assert result == {"wheel_sha256": sha256(data).hexdigest()}
+    with pytest.raises(ValueError, match="already active"):
+        pi4_guest.stage_wheel(name, encoded)
+    assert pi4_guest.capture(boot, {})["readings"] == {}
+    assert default.read_bytes() == b""
+
+
+def test_cli_checks_wheel_digest_and_guest_uart_cases(monkeypatch, capsys):
+    from hashlib import sha256
+
+    from rpi_emulator import pi4_smoke
+
+    wheel = b"candidate wheel"
+
+    class Guest:
+        def __init__(self, path):
+            assert path.name == "guest"
+            self.closed = False
+            self.distance = None
+            self.digest = sha256(wheel).hexdigest()
+
+        def request(self, action, **fields):
+            if action == "stage-wheel":
+                return {"wheel_sha256": self.digest}
+            if action == "info":
+                return {"model": MODEL, "boot_id": "same-boot"}
+            if action == "capture":
+                self.distance = (
+                    int.from_bytes(fields["frame"][1:3]) if fields["frame"] else None
+                )
+                return {
+                    "file": {"name": "record.json"},
+                    "readings": self.readings(),
+                    "guest": self.request("info"),
+                }
+            assert action == "read" and fields["filename"] == "record.json"
+            return {
+                "document": json.dumps(
+                    {"readings": self.readings(), "guest": self.request("info")}
+                )
+            }
+
+        def readings(self):
+            return {
+                "uart": {
+                    "status": "ok",
+                    "values": {"distance_mm": self.distance},
+                }
+                if self.distance
+                else {
+                    "status": "read_error",
+                    "error": "no complete SEN0598 frame",
+                }
+            }
+
+        def close(self):
+            self.closed = True
+
+    from pathlib import Path
+
+    guest = Guest(Path("guest"))
+    monkeypatch.setattr(pi4_smoke, "Pi4", lambda path: guest)
+    monkeypatch.setattr(
+        pi4_smoke.sys, "stdin", type("Input", (), {"buffer": io.BytesIO(wheel)})()
+    )
+    monkeypatch.setattr(
+        pi4_smoke.sys,
+        "argv",
+        ["pi4_smoke", "--state", "guest", "--wheel-name", "client.whl"],
+    )
+    pi4_smoke.main()
+    assert json.loads(capsys.readouterr().out)["cases"] == 3
+    assert guest.closed
+    guest.digest = ""
+    with pytest.raises(pi4.Pi4Error, match="checksum"):
+        pi4_smoke.check(guest, "client.whl", wheel)

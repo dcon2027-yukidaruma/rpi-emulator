@@ -87,9 +87,24 @@ jobs:
       - run: npm run test:coverage
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: sh ./scripts/start-pi4
+      - name: Restore the prepared Raspberry Pi OS microSD
+        id: pi4-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .pi4-ci/seed.tar
+          key: pi4-seed-v1-${{ runner.arch }}-${{ hashFiles('src/rpi_emulator/pi4_image.py', 'src/rpi_emulator/pi4_guest.py', 'Dockerfile') }}
+      - name: Prepare the Raspberry Pi OS microSD
         working-directory: .
-      - run: npm run test:e2e
+        env:
+          PI4_SEED_DIR: ${{ github.workspace }}/.pi4-ci
+        run: sh ./scripts/start-pi4
+      - name: Cache the clean microSD for later runs
+        if: github.ref == 'refs/heads/main' && steps.pi4-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .pi4-ci/seed.tar
+          key: ${{ steps.pi4-cache.outputs.cache-primary-key }}
+      - run: npm run test:browser
       - name: Copy the browser-tested assets
         working-directory: .
         run: |
@@ -102,7 +117,7 @@ jobs:
           path: release/site/
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && hashFiles('web/coverage/coverage-summary.json', 'web/playwright-report/index.html') != '' }}
+        if: ${{ !cancelled() && hashFiles('web/coverage/*/coverage-summary.json', 'web/playwright-report/index.html') != '' }}
         with:
           name: web-test-reports
           path: |
