@@ -12,7 +12,7 @@ export default defineConfig({
     environment: "jsdom",
     coverage: {
       provider: "v8",
-      include: ["src/*.{ts,tsx}", "src/lib/workbench.ts"],
+      include: ["src/*.{ts,tsx}", "src/lib/{workbench,part-drag}.ts"],
       exclude: ["src/main.tsx"],
       reporter: ["text", "json-summary", "html"],
       thresholds: { statements: 80, branches: 80, functions: 80, lines: 80 },

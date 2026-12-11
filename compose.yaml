@@ -3,6 +3,10 @@ services:
     build: .
     ports:
       - "127.0.0.1:${EMU_PORT:-4173}:8765"
+    environment:
+      RPI_EMULATOR_SD: /data/microsd
+    volumes:
+      - microsd:/data/microsd
     healthcheck:
       test:
         - CMD
@@ -12,3 +16,6 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+volumes:
+  microsd:

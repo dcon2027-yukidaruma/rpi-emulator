@@ -1,11 +1,13 @@
 import {
   Fragment,
-  useEffect,
+  useLayoutEffect,
   useRef,
-  type DragEvent,
   type PointerEvent,
+  type RefObject,
 } from "react";
 import { CircuitBoard, Grip, MousePointer2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { DraggedPart, StartPartDrag } from "@/lib/part-drag";
 import {
   clampPart,
   headerPosition,
@@ -18,17 +20,62 @@ import {
   type Terminal,
 } from "@/lib/workbench";
 
-export function beginDrag(
-  event: DragEvent,
-  name: string,
-  kind: "new" | "move",
-  offset?: GridPoint,
-) {
-  event.dataTransfer.setData(
-    "application/x-rpi-part",
-    JSON.stringify({ name, kind, offset }),
+const arrowSteps: Record<string, GridPoint> = {
+  ArrowLeft: { x: -16, y: 0 },
+  ArrowRight: { x: 16, y: 0 },
+  ArrowUp: { x: 0, y: -16 },
+  ArrowDown: { x: 0, y: 16 },
+};
+
+function PartLabel({ name }: { name: string }) {
+  const part = partInfo[name];
+  return (
+    <>
+      <i style={{ background: part.color }} />
+      <span>
+        <b>{part.title}</b>
+        <small>{part.detail}</small>
+      </span>
+      <Grip size={14} aria-hidden="true" />
+    </>
   );
-  event.dataTransfer.effectAllowed = kind === "new" ? "copy" : "move";
+}
+
+export function PartDragPreview({
+  drag,
+  catalog,
+}: {
+  drag: DraggedPart;
+  catalog: Catalog;
+}) {
+  return (
+    <div
+      className="diagram-part part-drag-preview"
+      data-testid="drag-preview"
+      aria-hidden="true"
+      style={{
+        transform: `translate3d(${drag.point.x}px, ${drag.point.y}px, 0)`,
+        borderColor: partInfo[drag.name].color,
+      }}
+    >
+      <div className="part-handle">
+        <PartLabel name={drag.name} />
+      </div>
+      {Object.keys(catalog.devices[drag.name].pins).map((role, index) => (
+        <span
+          key={role}
+          className="terminal"
+          style={{
+            left: terminalPosition({ x: 0, y: 0 }, index).x,
+            color: partInfo[drag.name].color,
+          }}
+        >
+          <span>{role.toUpperCase()}</span>
+          <i />
+        </span>
+      ))}
+    </div>
+  );
 }
 
 function WireLayer({
@@ -45,14 +92,19 @@ function WireLayer({
   preview: GridPoint | null;
 }) {
   const surface = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = surface.current;
     const context = canvas?.getContext("2d");
     if (!canvas || !context) return;
     const ratio = window.devicePixelRatio || 1;
-    canvas.width = stage.width * ratio;
-    canvas.height = stage.height * ratio;
-    context.scale(ratio, ratio);
+    const width = Math.round(stage.width * ratio);
+    const height = Math.round(stage.height * ratio);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, stage.width, stage.height);
     context.lineCap = "round";
 
     function cable(
@@ -111,6 +163,10 @@ function WireLayer({
 }
 
 type WorkbenchProps = {
+  surface: RefObject<HTMLDivElement | null>;
+  drag: DraggedPart | null;
+  onStartDrag: StartPartDrag;
+  isDragClick: (event: { detail: number }) => boolean;
   catalog: Catalog;
   scenario: Scenario;
   layout: Record<string, GridPoint>;
@@ -125,8 +181,17 @@ type WorkbenchProps = {
 };
 
 export function Workbench(props: WorkbenchProps) {
-  const surface = useRef<HTMLDivElement>(null);
-  const { catalog, scenario, layout, active, pending, onConnect } = props;
+  const {
+    surface,
+    catalog,
+    scenario,
+    layout,
+    active,
+    pending,
+    onConnect,
+    drag,
+  } = props;
+  const moving = drag?.kind === "move" ? drag : null;
   const connected = Object.values(scenario.sensors).flatMap(({ pins }) =>
     Object.values(pins),
   );
@@ -136,42 +201,25 @@ export function Workbench(props: WorkbenchProps) {
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   }
 
-  function drop(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    const payload = event.dataTransfer.getData("application/x-rpi-part");
-    if (!payload) return;
-    const data = JSON.parse(payload) as {
-      name: string;
-      kind: "new" | "move";
-      offset?: GridPoint;
-    };
-    if (!Object.hasOwn(catalog.devices, data.name)) return;
-    const point = relative(event);
-    const offset = data.offset ?? { x: 85, y: 35 };
-    props.onPlace(
-      data.name,
-      clampPart({ x: point.x - offset.x, y: point.y - offset.y }),
-      data.kind,
-    );
-  }
-
   function track(event: PointerEvent<HTMLDivElement>) {
     if (pending) props.onPreview(relative(event));
   }
 
   return (
     <div className="diagram-scroll">
+      <span className="sr-only" id="part-movement-hint">
+        矢印キーでも部品を移動できます
+      </span>
       <div
         className="diagram"
         ref={surface}
         onPointerMove={track}
-        onDrop={drop}
-        onDragOver={(event) => event.preventDefault()}
         aria-label="配線作業台"
         data-testid="diagram"
       >
         <div className="diagram-guide">
-          <MousePointer2 size={13} /> 部品を配置し、端子を GPIO へドラッグ
+          <MousePointer2 size={13} aria-hidden="true" /> 端子を GPIO
+          ピンへドラッグして接続
         </div>
         <div className="pcb" aria-hidden="true">
           <div className="pcb-mark">
@@ -190,7 +238,7 @@ export function Workbench(props: WorkbenchProps) {
         <WireLayer
           catalog={catalog}
           scenario={scenario}
-          layout={layout}
+          layout={moving ? { ...layout, [moving.name]: moving.point } : layout}
           pending={pending}
           preview={props.preview}
         />
@@ -228,13 +276,21 @@ export function Workbench(props: WorkbenchProps) {
         {Object.entries(scenario.sensors).map(([name, device]) => {
           const part = partInfo[name];
           const point = layout[name] ?? part.point;
+          const movingPoint = moving?.name === name ? moving.point : null;
           return (
             <div
               key={name}
-              className={`diagram-part ${active === name ? "is-active" : ""}`}
+              className={cn(
+                "diagram-part",
+                active === name && "is-active",
+                movingPoint && "is-moving",
+              )}
               style={{
                 left: point.x,
                 top: point.y,
+                transform: movingPoint
+                  ? `translate3d(${movingPoint.x - point.x}px, ${movingPoint.y - point.y}px, 0)`
+                  : undefined,
                 borderColor: active === name ? part.color : undefined,
               }}
               data-testid={`part-${name}`}
@@ -242,23 +298,30 @@ export function Workbench(props: WorkbenchProps) {
               <button
                 type="button"
                 className="part-handle"
-                draggable
                 aria-label={`${part.title} を選択または移動`}
-                onClick={() => props.onSelect(name)}
-                onDragStart={(event) => {
-                  const source = relative(event);
-                  beginDrag(event, name, "move", {
-                    x: source.x - point.x,
-                    y: source.y - point.y,
-                  });
+                aria-describedby="part-movement-hint"
+                onClick={(event) => {
+                  if (!props.isDragClick(event)) props.onSelect(name);
+                }}
+                onPointerDown={(event) =>
+                  props.onStartDrag(event, name, "move")
+                }
+                onKeyDown={(event) => {
+                  const delta = arrowSteps[event.key];
+                  if (!delta) return;
+                  event.preventDefault();
+                  // Cross the protected header when moving past its edge.
+                  let x = point.x + delta.x;
+                  if (delta.x > 0 && point.x === 286) x = 573;
+                  if (delta.x < 0 && point.x === 573) x = 286;
+                  props.onPlace(
+                    name,
+                    clampPart({ x, y: point.y + delta.y }),
+                    "move",
+                  );
                 }}
               >
-                <i style={{ background: part.color }} />
-                <span>
-                  <b>{part.title}</b>
-                  <small>{part.detail}</small>
-                </span>
-                <Grip size={14} />
+                <PartLabel name={name} />
               </button>
               {Object.keys(catalog.devices[name].pins).map((role, index) => {
                 const selected =

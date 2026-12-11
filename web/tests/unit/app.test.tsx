@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "@/App";
-import type { Catalog, Scenario } from "@/lib/workbench";
+import type { Capture, Catalog, Scenario } from "@/lib/workbench";
 
 const defaults: Scenario = {
   sensors: {
@@ -41,7 +41,8 @@ const catalog: Catalog = {
 };
 
 const canvas = {
-  scale: vi.fn(),
+  setTransform: vi.fn(),
+  clearRect: vi.fn(),
   beginPath: vi.fn(),
   moveTo: vi.fn(),
   bezierCurveTo: vi.fn(),
@@ -74,6 +75,9 @@ function mockApi() {
           uart: { ...defaults.sensors.uart, pins: { tx: 15, rx: 14 } },
         },
       });
+    if (path === "/api/sd") return Response.json({ files: [stored.file] });
+    if (path === `/api/sd/${stored.file.name}`) return Response.json(stored);
+    if (path === "/api/capture") return Response.json(stored);
     const scenario = JSON.parse(String(init?.body)) as Scenario;
     if (!scenario.sensors)
       return Response.json({ error: "invalid scenario" }, { status: 400 });
@@ -94,12 +98,29 @@ function mockApi() {
   return api;
 }
 
-function dragData() {
-  const data = new Map<string, string>();
-  return {
-    setData: (key: string, value: string) => data.set(key, value),
-    getData: (key: string) => data.get(key) ?? "",
-  };
+const stored: Capture = {
+  file: {
+    name: "readings-test.json",
+    size: 120,
+    modified_at: "2026-12-11T00:00:00Z",
+  },
+  recorded_at: "2026-12-11T00:00:00Z",
+  readings: { uart: { status: "ok", values: { distance_mm: 1953 } } },
+};
+
+function setupPointerFrames() {
+  let paint: FrameRequestCallback | undefined;
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    paint = callback;
+    return 1;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {
+    paint = undefined;
+  });
+  return () =>
+    act(() => {
+      paint?.(0);
+    });
 }
 
 it("loads the wiring diagram, validates a preset, reports faults, and changes theme", async () => {
@@ -140,27 +161,42 @@ it("places a module by dragging, moves it, and handles keyboard and mouse pin in
   });
   await screen.findByText("0 部品 · 0 本の信号線");
   const diagram = screen.getByTestId("diagram");
-  const transfer = dragData();
-  fireEvent.dragStart(screen.getByRole("button", { name: "ADS1115 を配置" }), {
-    dataTransfer: transfer,
-  });
-  fireEvent.dragOver(diagram);
-  fireEvent.drop(diagram, {
-    dataTransfer: transfer,
-    clientX: 180,
-    clientY: 210,
-  });
-  const part = screen.getByTestId("part-ads1115");
-  const move = dragData();
-  fireEvent.dragStart(
-    within(part).getByRole("button", { name: "ADS1115 を選択または移動" }),
-    {
-      dataTransfer: move,
-      clientX: 180,
-      clientY: 210,
-    },
+  const frame = setupPointerFrames();
+  vi.spyOn(diagram, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 840, 711),
   );
-  fireEvent.drop(diagram, { dataTransfer: move, clientX: 290, clientY: 310 });
+  vi.spyOn(diagram.parentElement!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 840, 711),
+  );
+  const palette = screen.getByRole("button", { name: "ADS1115 を配置" });
+  fireEvent.pointerDown(palette, { button: 0, clientX: 20, clientY: 8 });
+  fireEvent.pointerMove(window, { clientX: 180, clientY: 210 });
+  frame();
+  expect(screen.getByTestId("drag-preview").style.transform).toContain("95px");
+  fireEvent.pointerUp(window, { clientX: 180, clientY: 210 });
+  const part = screen.getByTestId("part-ads1115");
+  const handle = within(part).getByRole("button", {
+    name: "ADS1115 を選択または移動",
+  });
+  vi.spyOn(part, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(95, 185, 171, 99),
+  );
+  fireEvent.pointerDown(handle, { button: 0, clientX: 180, clientY: 210 });
+  fireEvent.pointerMove(window, { clientX: 290, clientY: 310 });
+  frame();
+  expect(part.style.transform).toContain("110px, 100px");
+  fireEvent.pointerUp(window, { clientX: 290, clientY: 310 });
+  expect(part.style.transform).toBe("");
+  expect(part.style.top).toBe("285px");
+  fireEvent.keyDown(handle, { key: "ArrowDown" });
+  expect(part.style.top).toBe("301px");
+
+  fireEvent.pointerDown(handle, { button: 0, clientX: 290, clientY: 310 });
+  fireEvent.pointerMove(window, { clientX: 290, clientY: 389 });
+  frame();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(part.style.top).toBe("301px");
+  expect(part.style.transform).toBe("");
   const sda = within(part).getByRole("button", { name: "ADS1115 SDA 端子" });
   const scl = within(part).getByRole("button", { name: "ADS1115 SCL 端子" });
   fireEvent.click(sda, { detail: 0 });
@@ -225,4 +261,48 @@ it("recovers when startup fails", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("503");
   fireEvent.click(screen.getByRole("button", { name: "再試行" }));
   await screen.findByText("2 部品 · 4 本の信号線");
+});
+
+it("runs the Python logger and reads existing microSD files", async () => {
+  const api = mockApi();
+  render(<App />);
+  await screen.findByText("2 部品 · 4 本の信号線");
+  fireEvent.click(screen.getByRole("button", { name: /^microSD$/ }));
+  const preview = await screen.findByLabelText("保存した計測データ");
+  expect(preview.textContent).toContain("1953");
+  fireEvent.click(screen.getByRole("button", { name: "Python で計測・保存" }));
+  await screen.findByText("計測結果を保存しました");
+  expect(
+    api.mock.calls.find(([path]) => path === "/api/capture")?.[1]?.body,
+  ).toBe(JSON.stringify(defaults));
+  expect(
+    screen.getByRole("link", { name: "計測 JSON を保存" }).getAttribute("href"),
+  ).toContain(stored.file.name);
+});
+
+it("shows the microSD empty state and allows retry after a list failure", async () => {
+  const api = mockApi();
+  render(<App />);
+  await screen.findByText("2 部品 · 4 本の信号線");
+  api.mockReturnValueOnce(
+    Response.json(
+      { error: "仮想 microSD を読み込めませんでした。" },
+      { status: 500 },
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^microSD$/ }));
+  await screen.findByRole("alert");
+  api.mockReturnValueOnce(Response.json({ files: [] }));
+  fireEvent.click(screen.getByRole("button", { name: "再試行" }));
+  await screen.findByText(
+    "「Python で計測・保存」を押すと、ここに計測ファイルが追加されます。",
+  );
+  api.mockReturnValueOnce(
+    Response.json(
+      { error: "仮想 microSD に保存できませんでした。" },
+      { status: 500 },
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Python で計測・保存" }));
+  await screen.findByText("仮想 microSD に保存できませんでした。");
 });

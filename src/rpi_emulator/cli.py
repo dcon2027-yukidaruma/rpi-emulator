@@ -6,6 +6,7 @@ from pathlib import Path
 from yukimiru.sensors import SENSORS, collect, pin_map
 
 from .emulator import PRESETS, Emulator, example
+from .recording import record_sensors, sd_directory
 
 
 def parser():
@@ -18,11 +19,16 @@ def parser():
     fixture = sub.add_parser("example", help="print an editable wiring scenario")
     fixture.add_argument("--preset", choices=PRESETS, default="normal")
     simulator = sub.add_parser("simulate", help="validate a virtual GPIO wiring scenario")
-    source = simulator.add_mutually_exclusive_group()
-    source.add_argument("--preset", choices=PRESETS, default="normal")
-    source.add_argument("--scenario", type=Path)
-    simulator.add_argument("--sensor", choices=SENSORS, action="append")
-    simulator.add_argument("--json", action="store_true")
+    capture = sub.add_parser(
+        "capture", help="run the Python logger and save to virtual microSD"
+    )
+    capture.add_argument("--sd", type=Path, default=sd_directory())
+    for action in (simulator, capture):
+        source = action.add_mutually_exclusive_group()
+        source.add_argument("--preset", choices=PRESETS, default="normal")
+        source.add_argument("--scenario", type=Path)
+        action.add_argument("--sensor", choices=SENSORS, action="append")
+        action.add_argument("--json", action="store_true")
     return command
 
 
@@ -50,13 +56,20 @@ def main(argv=None):
             else Emulator(example(args.preset))
         )
         chosen = list(dict.fromkeys(args.sensor)) if args.sensor else list(SENSORS)
-        readings = collect(emulator, chosen)
+        result = (
+            record_sensors(emulator, chosen, args.sd)
+            if args.command == "capture"
+            else {"readings": collect(emulator, chosen)}
+        )
     except (OSError, ValueError) as error:
         print(f"rpi-emulator: {error}", file=sys.stderr)
         return 2
+    readings = result["readings"]
     if args.json:
-        print(json.dumps({"mode": "simulate", "readings": readings}, indent=2))
+        print(json.dumps({"mode": args.command, **result}, indent=2))
     else:
+        if args.command == "capture":
+            print(f"Saved: {args.sd / result['file']['name']}")
         for name, value in readings.items():
             detail = (
                 json.dumps(value["values"], ensure_ascii=False)

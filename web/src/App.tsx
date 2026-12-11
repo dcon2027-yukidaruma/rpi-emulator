@@ -5,6 +5,7 @@ import {
   CircuitBoard,
   Download,
   Gauge,
+  HardDrive,
   Moon,
   Move,
   Play,
@@ -25,7 +26,11 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { usePartDrag, type PartDragKind } from "@/lib/part-drag";
+import { cn } from "@/lib/utils";
+import { MicroSdPanel } from "./MicroSdPanel";
 import {
+  capture,
   changeSample,
   partInfo,
   placeDevice,
@@ -36,13 +41,14 @@ import {
   validate,
   wire,
   wireCount,
+  type Capture,
   type Catalog,
   type GridPoint,
   type Report,
   type Scenario,
   type Terminal,
 } from "@/lib/workbench";
-import { beginDrag, Workbench } from "./Workbench";
+import { PartDragPreview, Workbench } from "./Workbench";
 
 const deviceIcons = {
   ads1115: CircuitBoard,
@@ -66,12 +72,20 @@ export function App() {
   const [pending, setPending] = useState<Terminal | null>(null);
   const [preview, setPreview] = useState<GridPoint | null>(null);
   const [report, setReport] = useState<Report | null>(null);
+  const [savedCapture, setSavedCapture] = useState<Capture | null>(null);
+  const [inspectorView, setInspectorView] = useState<"wiring" | "storage">(
+    "wiring",
+  );
+  const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [draft, setDraft] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const inspector = useRef<HTMLElement>(null);
   const generation = useRef(0);
+  const { surface, drag, startDrag, isDragClick } = usePartDrag(add);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -105,9 +119,20 @@ export function App() {
     return () => window.removeEventListener("keydown", escape);
   }, []);
 
+  useEffect(() => {
+    if (savedCapture && window.matchMedia?.("(max-width: 920px)").matches) {
+      inspector.current?.scrollIntoView({
+        block: "start",
+        behavior: "instant",
+      });
+    }
+  }, [savedCapture]);
+
   function select(name: string | null) {
+    setInspectorView("wiring");
     setActive(name);
     setDraft(null);
+    setDraftError("");
   }
 
   function apply(next: Scenario) {
@@ -150,7 +175,7 @@ export function App() {
     select(Object.keys(next.sensors)[0] ?? null);
   }
 
-  function add(name: string, point?: GridPoint, kind: "new" | "move" = "new") {
+  function add(name: string, point?: GridPoint, kind: PartDragKind = "new") {
     if (!catalog) return;
     if (kind === "new") {
       const next = placeDevice(scenario, catalog, name);
@@ -202,6 +227,26 @@ export function App() {
     );
   }
 
+  async function runRecording() {
+    setRecording(true);
+    setError("");
+    const ticket = generation.current;
+    try {
+      const result = await capture(scenario);
+      setSavedCapture(result);
+      setInspectorView("storage");
+      if (ticket === generation.current) setReport(result.readings);
+    } catch (failure) {
+      setError(
+        failure instanceof Error
+          ? failure.message
+          : "計測結果を保存できませんでした。",
+      );
+    } finally {
+      setRecording(false);
+    }
+  }
+
   const selected = active ? scenario.sensors[active] : undefined;
   const selectedReport = active ? report?.[active] : undefined;
   const numberOk = Object.values(report ?? {}).filter(
@@ -209,7 +254,10 @@ export function App() {
   ).length;
 
   return (
-    <div className="app">
+    <div className={cn("app", drag && "is-dragging")}>
+      <a href="#workbench-main" className="skip-link">
+        配線作業台へ移動
+      </a>
       <header className="topbar">
         <div className="identity">
           <span className="brand-mark">
@@ -259,7 +307,7 @@ export function App() {
       </header>
 
       {!catalog ? (
-        <main className="startup">
+        <main id="workbench-main" className="startup">
           <Card className="startup-card">
             {error ? (
               <>
@@ -283,7 +331,6 @@ export function App() {
           <aside className="palette" aria-label="センサー部品">
             <div className="rail-heading">
               <h2>部品</h2>
-              <Badge variant="secondary">7 種類</Badge>
             </div>
             <div className="palette-list">
               {Object.entries(partInfo).map(([name, part]) => {
@@ -293,11 +340,18 @@ export function App() {
                   <button
                     type="button"
                     key={name}
-                    draggable={!placed}
-                    onDragStart={(event) => beginDrag(event, name, "new")}
-                    className={`palette-card ${active === name ? "is-active" : ""}`}
+                    onPointerDown={(event) => {
+                      startDrag(event, name, placed ? null : "new");
+                    }}
+                    className={cn(
+                      "palette-card",
+                      active === name && "is-active",
+                      !placed && "is-placeable",
+                    )}
                     aria-label={`${part.title} ${placed ? "を選択" : "を配置"}`}
-                    onClick={() => add(name)}
+                    onClick={(event) => {
+                      if (!isDragClick(event)) add(name);
+                    }}
                   >
                     <span
                       className="palette-icon"
@@ -319,11 +373,15 @@ export function App() {
               })}
             </div>
             <div className="rail-foot">
-              <Move size={14} /> クリックでも部品を配置できます
+              <Move size={14} aria-hidden="true" /> ドラッグまたはクリックで配置
             </div>
           </aside>
 
-          <section className="board-panel" aria-label="配線と検証">
+          <section
+            id="workbench-main"
+            className="board-panel"
+            aria-label="配線と検証"
+          >
             <div className="board-toolbar">
               <div className="stage-caption">
                 <span className="stage-icon">
@@ -360,16 +418,27 @@ export function App() {
                   ))}
                 </NativeSelect>
                 <Button
-                  className="run-button"
-                  disabled={busy}
+                  variant="outline"
+                  disabled={busy || recording}
                   onClick={() => {
                     void perform(
                       () => validate(scenario),
-                      ({ readings }) => setReport(readings),
+                      ({ readings }) => {
+                        setReport(readings);
+                        setInspectorView("wiring");
+                      },
                     );
                   }}
                 >
-                  <Play size={16} /> 検証する
+                  検証する
+                </Button>
+                <Button
+                  className="run-button"
+                  disabled={busy || recording}
+                  onClick={() => void runRecording()}
+                >
+                  <Play size={16} aria-hidden="true" />{" "}
+                  {recording ? "計測・保存中…" : "Python で計測・保存"}
                 </Button>
               </div>
             </div>
@@ -385,6 +454,10 @@ export function App() {
               </p>
             )}
             <Workbench
+              surface={surface}
+              drag={drag}
+              onStartDrag={startDrag}
+              isDragClick={isDragClick}
               catalog={catalog}
               scenario={scenario}
               layout={layout}
@@ -399,129 +472,191 @@ export function App() {
             />
           </section>
 
-          <aside className="inspector" aria-label="部品情報と検証結果">
-            <div className="rail-heading">
-              <h2>配線の詳細</h2>
+          <aside
+            ref={inspector}
+            className="inspector"
+            aria-label="配線とストレージの詳細"
+          >
+            <div
+              className="inspector-switch"
+              role="group"
+              aria-label="詳細パネル"
+            >
+              <Button
+                variant={inspectorView === "wiring" ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={inspectorView === "wiring"}
+                onClick={() => setInspectorView("wiring")}
+              >
+                <Cable aria-hidden="true" /> 配線・結果
+              </Button>
+              <Button
+                variant={inspectorView === "storage" ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={inspectorView === "storage"}
+                onClick={() => setInspectorView("storage")}
+              >
+                <HardDrive aria-hidden="true" /> microSD
+              </Button>
             </div>
-            {!active || !selected ? (
-              <p className="inspector-empty">部品を選択してください。</p>
+            {inspectorView === "storage" ? (
+              <MicroSdPanel
+                saved={savedCapture}
+                key={savedCapture?.file.name}
+              />
             ) : (
-              <Card className="detail-card">
-                <div className="detail-title">
-                  <div>
-                    <Badge variant="secondary">
-                      {catalog.devices[active].bus}
-                    </Badge>
-                    <h3>{partInfo[active].title}</h3>
-                  </div>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label="選択中の部品を外す"
-                    onClick={() => {
-                      apply(removeDevice(scenario, active));
-                      select(null);
-                      setPending(null);
-                      setPreview(null);
-                    }}
-                  >
-                    <Trash2 />
-                  </Button>
+              <>
+                <div className="rail-heading">
+                  <h2>配線の詳細</h2>
                 </div>
-                <div className="detail-pins">
-                  {Object.entries(catalog.devices[active].pins).map(
-                    ([role, expected]) => {
-                      const bcm = selected.pins[role];
-                      return (
-                        <div className="detail-pin" key={role}>
-                          <div>
-                            <strong>{role.toUpperCase()}</strong>
-                            <small>指定 GPIO{expected.bcm}</small>
-                          </div>
-                          <Badge
-                            variant={
-                              bcm === expected.bcm ? "default" : "outline"
-                            }
-                          >
-                            {bcm == null ? "未接続" : `GPIO${bcm}`}
-                          </Badge>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            disabled={bcm == null}
-                            aria-label={`${role.toUpperCase()} の配線を外す`}
-                            onClick={() =>
-                              apply(
-                                wire(scenario, { device: active, role }, null),
-                              )
-                            }
-                          >
-                            <Unplug />
-                          </Button>
-                        </div>
-                      );
-                    },
+                {!active || !selected ? (
+                  <p className="inspector-empty">部品を選択してください。</p>
+                ) : (
+                  <Card className="detail-card">
+                    <div className="detail-title">
+                      <div>
+                        <Badge variant="secondary">
+                          {catalog.devices[active].bus}
+                        </Badge>
+                        <h3>{partInfo[active].title}</h3>
+                      </div>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label="選択中の部品を外す"
+                        onClick={() => {
+                          apply(removeDevice(scenario, active));
+                          select(null);
+                          setPending(null);
+                          setPreview(null);
+                        }}
+                      >
+                        <Trash2 />
+                      </Button>
+                    </div>
+                    <div className="detail-pins">
+                      {Object.entries(catalog.devices[active].pins).map(
+                        ([role, expected]) => {
+                          const bcm = selected.pins[role];
+                          return (
+                            <div className="detail-pin" key={role}>
+                              <div>
+                                <strong>{role.toUpperCase()}</strong>
+                                <small>指定 GPIO{expected.bcm}</small>
+                              </div>
+                              <Badge
+                                variant={
+                                  bcm === expected.bcm ? "default" : "outline"
+                                }
+                              >
+                                {bcm == null ? "未接続" : `GPIO${bcm}`}
+                              </Badge>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                disabled={bcm == null}
+                                aria-label={`${role.toUpperCase()} の配線を外す`}
+                                onClick={() =>
+                                  apply(
+                                    wire(
+                                      scenario,
+                                      { device: active, role },
+                                      null,
+                                    ),
+                                  )
+                                }
+                              >
+                                <Unplug />
+                              </Button>
+                            </div>
+                          );
+                        },
+                      )}
+                    </div>
+                    <label htmlFor="sample">仮想センサーの応答（JSON）</label>
+                    <Textarea
+                      id="sample"
+                      spellCheck={false}
+                      value={draft ?? JSON.stringify(selected.sample)}
+                      aria-invalid={Boolean(draftError)}
+                      aria-describedby={draftError ? "sample-error" : undefined}
+                      onChange={(event) => {
+                        setDraftError("");
+                        setDraft(event.currentTarget.value);
+                      }}
+                    />
+                    {draftError && (
+                      <p
+                        role="alert"
+                        className="sample-error"
+                        id="sample-error"
+                      >
+                        {draftError}
+                      </p>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={draft === null}
+                      onClick={() => {
+                        if (draft === null) return;
+                        try {
+                          apply(changeSample(scenario, active, draft));
+                          setDraft(null);
+                        } catch {
+                          setDraftError(
+                            "応答値を有効な JSON で入力してください。",
+                          );
+                        }
+                      }}
+                    >
+                      応答を反映
+                    </Button>
+                  </Card>
+                )}
+
+                <div className="rail-heading result-heading">
+                  <h2>検証結果</h2>
+                  {report && (
+                    <Badge variant="secondary">
+                      {numberOk} / {Object.keys(report).length} 正常
+                    </Badge>
                   )}
                 </div>
-                <label htmlFor="sample">仮想センサーの応答（JSON）</label>
-                <Textarea
-                  id="sample"
-                  value={draft ?? JSON.stringify(selected.sample)}
-                  onChange={(event) => setDraft(event.currentTarget.value)}
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={draft === null}
-                  onClick={() => {
-                    if (draft === null) return;
-                    try {
-                      apply(changeSample(scenario, active, draft));
-                      setDraft(null);
-                    } catch {
-                      setError("応答値を有効な JSON で入力してください。");
-                    }
-                  }}
-                >
-                  応答を反映
-                </Button>
-              </Card>
-            )}
-
-            <div className="rail-heading result-heading">
-              <h2>検証結果</h2>
-              {report && (
-                <Badge variant="secondary">
-                  {numberOk} / {Object.keys(report).length} 正常
-                </Badge>
-              )}
-            </div>
-            {report ? (
-              <>
-                <ul className="results" aria-label="センサーごとの検証結果">
-                  {Object.entries(report).map(([name, reading]) => (
-                    <li key={name}>
-                      <span>{partInfo[name].title}</span>
-                      <Badge variant="outline" data-status={reading.status}>
-                        {statusLabels[reading.status]}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-                {selectedReport && (
-                  <pre className="reading" aria-label="選択中のセンサー結果">
-                    {selectedReport.status === "ok"
-                      ? JSON.stringify(selectedReport.values, null, 2)
-                      : selectedReport.error}
-                  </pre>
+                {report ? (
+                  <>
+                    <ul className="results" aria-label="センサーごとの検証結果">
+                      {Object.entries(report).map(([name, reading]) => (
+                        <li key={name}>
+                          <span>{partInfo[name].title}</span>
+                          <Badge variant="outline" data-status={reading.status}>
+                            {statusLabels[reading.status]}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
+                    {selectedReport && (
+                      <pre
+                        className="reading"
+                        aria-label="選択中のセンサー結果"
+                      >
+                        {selectedReport.status === "ok"
+                          ? JSON.stringify(selectedReport.values, null, 2)
+                          : selectedReport.error}
+                      </pre>
+                    )}
+                  </>
+                ) : (
+                  <p className="inspector-empty">
+                    「検証する」でセンサーの応答を確認できます。
+                  </p>
                 )}
               </>
-            ) : (
-              <p className="inspector-empty">
-                「検証する」でセンサーの応答を確認できます。
-              </p>
             )}
           </aside>
+          {drag?.kind === "new" && (
+            <PartDragPreview drag={drag} catalog={catalog} />
+          )}
         </main>
       )}
     </div>

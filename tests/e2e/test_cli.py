@@ -269,3 +269,13 @@ def test_selected_sensor_and_invalid_file(invoke, tmp_path):
     assert response.returncode == 0, response.stderr
     assert list(json.loads(response.stdout)["readings"]) == ["ads1115"]
     assert invoke("simulate", "--scenario", str(tmp_path / "missing.json")).returncode == 2
+
+
+@pytest.mark.parametrize(("preset", "exit_code"), [("normal", 0), ("miswired", 1)])
+def test_capture_cli_saves_readings_even_for_a_fault(invoke, tmp_path, preset, exit_code):
+    result = invoke("capture", "--preset", preset, "--sd", str(tmp_path), "--json")
+    assert result.returncode == exit_code, result.stderr
+    capture = json.loads(result.stdout)
+    assert capture.pop("mode") == "capture"
+    stored = tmp_path / capture.pop("file")["name"]
+    assert json.loads(stored.read_text()) == capture

@@ -14,6 +14,7 @@ COPY pyproject.toml uv.lock ./
 COPY src/ src/
 RUN uv sync --locked --no-dev
 COPY --from=web /build/dist/ web/dist/
+RUN install -d -o 65532 -g 65532 /data/microsd
 USER 65532:65532
 EXPOSE 8765
 CMD ["/app/.venv/bin/python", "-m", "rpi_emulator.server", "--host", "0.0.0.0"]

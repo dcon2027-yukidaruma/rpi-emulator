@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from yukimiru.sensors import SENSORS, collect, pin_map
 
 from .emulator import PRESETS, Emulator, example
+from .recording import record_path, record_sensors, saved_files, sd_directory
 
 # Header in physical order, top to bottom. Integers are BCM numbers.
 HEADER = (
@@ -75,8 +76,15 @@ def catalog():
 class Handler(SimpleHTTPRequestHandler):
     timeout = 10
 
+    def __init__(self, *args, sd: Path, **kwargs):
+        self.sd = sd
+        super().__init__(*args, **kwargs)
+
     def send_json(self, payload, status=HTTPStatus.OK):
         body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
+        self.send_json_bytes(body, status)
+
+    def send_json_bytes(self, body, status=HTTPStatus.OK):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -97,13 +105,38 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_json(example(name))
             else:
                 self.send_json({"error": "unknown preset"}, HTTPStatus.NOT_FOUND)
+        elif path == "/api/sd":
+            try:
+                files = saved_files(self.sd)
+            except OSError:
+                self.send_json(
+                    {"error": "仮想 microSD を読み込めませんでした。"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+                return
+            self.send_json({"files": files})
+        elif path.startswith("/api/sd/"):
+            try:
+                record = record_path(self.sd, path.removeprefix("/api/sd/")).read_bytes()
+            except FileNotFoundError:
+                self.send_json(
+                    {"error": "保存ファイルが見つかりません。"}, HTTPStatus.NOT_FOUND
+                )
+            except OSError:
+                self.send_json(
+                    {"error": "仮想 microSD を読み込めませんでした。"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+            else:
+                self.send_json_bytes(record)
         elif path.startswith("/api/"):
             self.send_json({"error": "unknown endpoint"}, HTTPStatus.NOT_FOUND)
         else:
             super().do_GET()
 
     def do_POST(self):
-        if urlsplit(self.path).path != "/api/validate":
+        path = urlsplit(self.path).path
+        if path not in {"/api/validate", "/api/capture"}:
             self.send_json({"error": "unknown endpoint"}, HTTPStatus.NOT_FOUND)
             return
         if self.headers.get_content_type() != "application/json":
@@ -118,22 +151,35 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             scenario = json.loads(self.rfile.read(length))
             emulator = Emulator(scenario)
-            readings = collect(emulator, list(SENSORS))
+            if path == "/api/capture":
+                result = record_sensors(emulator, list(SENSORS), self.sd)
+            else:
+                result = {"readings": collect(emulator, list(SENSORS))}
         except (ValueError, RecursionError) as error:
             self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
             return
         except TimeoutError:
             self.close_connection = True
             return
-        self.send_json({"readings": readings})
+        except OSError:
+            self.send_json(
+                {"error": "仮想 microSD に保存できませんでした。"},
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+            )
+            return
+        self.send_json(
+            result, HTTPStatus.CREATED if path == "/api/capture" else HTTPStatus.OK
+        )
 
     def list_directory(self, path):
         self.send_error(HTTPStatus.NOT_FOUND)
         return None
 
 
-def make_server(host, port, directory):
-    return ThreadingHTTPServer((host, port), partial(Handler, directory=str(directory)))
+def make_server(host, port, directory, sd=None):
+    return ThreadingHTTPServer(
+        (host, port), partial(Handler, directory=str(directory), sd=sd or sd_directory())
+    )
 
 
 def main():
@@ -141,8 +187,9 @@ def main():
     args.add_argument("--host", default="127.0.0.1")
     args.add_argument("--port", type=int, default=8765)
     args.add_argument("--static", type=Path, default=Path("web/dist"))
+    args.add_argument("--sd", type=Path, default=sd_directory())
     options = args.parse_args()
-    with make_server(options.host, options.port, options.static) as server:
+    with make_server(options.host, options.port, options.static, options.sd) as server:
         print(
             f"Raspberry Pi GPIO emulator at http://{options.host}:{options.port}", flush=True
         )

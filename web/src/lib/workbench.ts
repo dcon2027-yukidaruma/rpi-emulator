@@ -22,6 +22,9 @@ export type Reading =
   | { status: "ok"; values: Record<string, unknown> }
   | { status: "disconnected" | "wiring_error" | "read_error"; error: string };
 export type Report = Record<string, Reading>;
+export type SdFile = { name: string; size: number; modified_at: string };
+export type Recording = { recorded_at: string; readings: Report };
+export type Capture = Recording & { file: SdFile };
 
 export const stage = { width: 840, height: 711 };
 export const partInfo: Record<
@@ -182,9 +185,16 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export const validate = (scenario: unknown) =>
-  request<{ readings: Report }>("/api/validate", {
+function sendScenario<T>(path: string, scenario: unknown) {
+  return request<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(scenario),
   });
+}
+
+export const validate = (scenario: unknown) =>
+  sendScenario<{ readings: Report }>("/api/validate", scenario);
+
+export const capture = (scenario: Scenario) =>
+  sendScenario<Capture>("/api/capture", scenario);

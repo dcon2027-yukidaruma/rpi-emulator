@@ -14,11 +14,17 @@ docker compose up --build --wait
 
 ## 配線の操作
 
-1. 左の「部品」から、部品をキャンバスへドラッグします。配置された部品は上部をつかんで移動できます。
+1. 左の「部品」から、部品をキャンバスへドラッグします。ドラッグ中は部品と接続済みの信号線がポインターに追従します。配置された部品は上部をつかんで移動できます。Esc で移動を取り消せます。キーボードでは部品の上部にフォーカスし、矢印キーで移動します。
 2. センサーの信号端子を GPIO ピンまでドラッグします。端子を選び、行き先のピンをクリックしても接続できます。端子を選んでいる間は Esc で解除できます。
 3. 「検証する」で個別の結果を表示します。部品を選ぶと応答値、誤配線の理由、指定 GPIO が分かります。
 
 最初は正常配線です。「配線プリセット」で空の作業台、断線、UART の逆接、応答異常に切り替えられます。「配線の詳細」で信号線を外したり、応答を JSON で変更したりできます。右上から配線 JSON の読み込み・保存と、ライト／ダークテーマの切り替えができます。
+
+## Python で計測して仮想 microSD に保存
+
+「Python で計測・保存」をクリックすると、付属の Python 計測アプリが現在の仮想配線を使ってセンサーを一度読み取ります。UTC の計測時刻、センサーごとの測定値、誤配線や応答エラーを1回につき1つの JSON に保存します。右側の「microSD」で保存済みの計測ファイルを選択し、内容を表示・ダウンロードできます。
+
+Docker Compose では仮想 microSD の内容を名前付きボリューム `microsd` に保存します。ブラウザーを再読み込みしても、Docker コンテナを作り直してもファイルは残ります。ボリュームを削除する `docker compose down -v` で記録も消えます。仮想 microSD はディレクトリとして扱います。
 
 ## 対応部品
 
@@ -44,7 +50,10 @@ uv run rpi-emulator pins
 uv run rpi-emulator simulate --preset miswired --json
 uv run rpi-emulator example > wiring.json
 uv run rpi-emulator simulate --scenario wiring.json --sensor uart
+uv run rpi-emulator capture --scenario wiring.json --sd .micro-sd --json
 ```
+
+保存先の既定値は `.micro-sd` です。CLI と Web 用 Python サーバーは `RPI_EMULATOR_SD` または `--sd` で保存先を指定できます。アプリのコードは [recording.py](src/rpi_emulator/recording.py) にあり、SD への保存には製品のセンサー読み取りインターフェースを使います。
 
 従来の仮想配線 JSON はそのまま読み込めます。製品側で Pi の実 GPIO を読むコマンドは [yukimiru-client](https://github.com/dcon2027-yukidaruma/yukimiru-client) にあります。
 
@@ -52,7 +61,7 @@ uv run rpi-emulator simulate --scenario wiring.json --sensor uart
 
 ## CI/CD と配布
 
-GitHub Actions は整形、lint、Python と Web のテスト、Vite の型チェックとビルド、Docker Compose 上での Playwright E2E を実行します。Web はアプリケーションコードの文・行・分岐・関数カバレッジすべてに80%の最低基準を設定しています。テストにはマウスでの配置・移動・接続、断線・逆接、UART 応答の境界、JSON 入出力、テーマ切り替えを含みます。
+GitHub Actions は整形、lint、Python と Web のテスト、Vite の型チェックとビルド、Docker Compose 上での Playwright E2E を実行します。Web はアプリケーションコードの文・行・分岐・関数カバレッジすべてに80%の最低基準を設定しています。テストにはマウスでの配置・移動・接続、断線・逆接、UART 応答の境界、JSON 入出力、テーマ切り替え、計測アプリによる正常値・異常・境界値の保存と再読み込みを含みます。
 
 全チェックを通過した `main` では、テスト済みの Web ファイルと Python wheel を GitHub Releases に配布します。配布アーカイブの展開先で、Python 3.13 の仮想環境を作成してオフラインでインストールできます。
 
