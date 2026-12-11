@@ -56,7 +56,8 @@ jobs:
         run: |
           bin="$RUNNER_TEMP/rpi-emu-test/bin"
           uv venv "$RUNNER_TEMP/rpi-emu-test"
-          UV_OFFLINE=1 uv pip install --no-index --find-links dist --python "$bin/python" rpi-emulator
+          UV_OFFLINE=1 uv pip install --no-cache --no-index --find-links dist \
+            --python "$bin/python" dist/rpi_emulator-*.whl
           RPI_EMULATOR_E2E_EXE="$bin/rpi-emulator" uv run --locked pytest tests/e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

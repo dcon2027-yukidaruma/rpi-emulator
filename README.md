@@ -53,7 +53,7 @@ uv run rpi-emulator simulate --scenario wiring.json --sensor uart
 uv run rpi-emulator capture --scenario wiring.json --sd .micro-sd --json
 ```
 
-保存先の既定値は `.micro-sd` です。CLI と Web 用 Python サーバーは `RPI_EMULATOR_SD` または `--sd` で保存先を指定できます。アプリのコードは [recording.py](src/rpi_emulator/recording.py) にあり、SD への保存には製品のセンサー読み取りインターフェースを使います。
+保存先の既定値は `.micro-sd` です。CLI と Web 用 Python サーバーは `RPI_EMULATOR_SD` または `--sd` で保存先を指定できます。アプリのコードは [recording.py](src/rpi_emulator/recording.py) にあり、センサーの読み取りには製品と共通のインターフェースを使います。
 
 従来の仮想配線 JSON はそのまま読み込めます。製品側で Pi の実 GPIO を読むコマンドは [yukimiru-client](https://github.com/dcon2027-yukidaruma/yukimiru-client) にあります。
 
