@@ -29,48 +29,41 @@ export type Capture = Recording & { file: SdFile };
 export const stage = { width: 840, height: 711 };
 export const partInfo: Record<
   string,
-  { title: string; detail: string; color: string; point: GridPoint }
+  { title: string; detail: string; point: GridPoint }
 > = {
   ads1115: {
     title: "ADS1115",
     detail: "曲げ ×2 / RPR-220",
-    color: "#72a7ff",
     point: { x: 39, y: 93 },
   },
   ds18b20: {
     title: "DS18B20",
     detail: "防水温度",
-    color: "#b8a3fb",
     point: { x: 42, y: 253 },
   },
   hx711_10kg: {
     title: "HX711 · 10 kg",
     detail: "ロードセル",
-    color: "#efaf6a",
     point: { x: 31, y: 413 },
   },
   hx711_5kg: {
     title: "HX711 · 5 kg",
     detail: "ロードセル",
-    color: "#f5d477",
     point: { x: 68, y: 570 },
   },
   uart: {
     title: "SEN0598",
     detail: "水中超音波 · IP68",
-    color: "#60d7d5",
     point: { x: 636, y: 104 },
   },
   hc_sr04: {
     title: "HC-SR04",
     detail: "超音波距離",
-    color: "#ff8b92",
     point: { x: 630, y: 307 },
   },
   am2302: {
     title: "AM2302",
     detail: "温度 / 湿度",
-    color: "#88daa1",
     point: { x: 645, y: 510 },
   },
 };
@@ -115,12 +108,40 @@ export function removeDevice(scenario: Scenario, name: string): Scenario {
   return { sensors };
 }
 
+export function connections(scenario: Scenario) {
+  return Object.entries(scenario.sensors).flatMap(([device, { pins }]) =>
+    Object.entries(pins).flatMap(([role, bcm]) =>
+      bcm === null ? [] : [{ device, role, bcm }],
+    ),
+  );
+}
+
+export function sameTerminal(a: Terminal | null, b: Terminal) {
+  return a?.device === b.device && a.role === b.role;
+}
+
+export function isPinOccupied(
+  scenario: Scenario,
+  source: Terminal,
+  bcm: number,
+) {
+  return connections(scenario).some(
+    (connection) => connection.bcm === bcm && !sameTerminal(source, connection),
+  );
+}
+
 export function wire(
   scenario: Scenario,
   source: Terminal,
   bcm: number | null,
 ): Scenario {
   const device = scenario.sensors[source.device];
+  if (
+    device.pins[source.role] === bcm ||
+    (bcm !== null && isPinOccupied(scenario, source, bcm))
+  ) {
+    return scenario;
+  }
   return {
     sensors: {
       ...scenario.sensors,
@@ -146,9 +167,7 @@ export function changeSample(
 }
 
 export function wireCount(scenario: Scenario) {
-  return Object.values(scenario.sensors)
-    .flatMap(({ pins }) => Object.values(pins))
-    .filter((pin) => pin !== null).length;
+  return connections(scenario).length;
 }
 
 export function clampPart(point: GridPoint): GridPoint {

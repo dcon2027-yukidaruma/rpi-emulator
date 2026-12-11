@@ -55,7 +55,13 @@ beforeEach(() => {
     canvas as never,
   );
   vi.stubGlobal("PointerEvent", MouseEvent);
-  localStorage.clear();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
 });
 afterEach(() => {
   cleanup();
@@ -123,7 +129,7 @@ function setupPointerFrames() {
     });
 }
 
-it("loads the wiring diagram, validates a preset, reports faults, and changes theme", async () => {
+it("loads the wiring diagram, validates a preset, and reports faults", async () => {
   mockApi();
   render(<App />);
   expect(screen.getByRole("status").textContent).toContain("読み込み中");
@@ -147,12 +153,14 @@ it("loads the wiring diagram, validates a preset, reports faults, and changes th
   expect(screen.getByLabelText("選択中のセンサー結果").textContent).toContain(
     "expected GPIO14",
   );
-  fireEvent.click(screen.getByRole("button", { name: "ライトテーマにする" }));
-  expect(document.documentElement.classList.contains("dark")).toBe(false);
-  expect(localStorage.getItem("rpi-emulator-theme")).toBe("light");
+  expect(screen.getByRole("heading", { name: "エミュレーター" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /テーマ/ })).toBeNull();
+  expect(
+    screen.queryByRole("complementary", { name: "センサー部品" }),
+  ).toBeNull();
 });
 
-it("places a module by dragging, moves it, and handles keyboard and mouse pin input", async () => {
+it("adds a module through the toolbar, moves it, and handles keyboard and mouse pin input", async () => {
   mockApi();
   render(<App />);
   await screen.findByText("2 部品 · 4 本の信号線");
@@ -168,34 +176,34 @@ it("places a module by dragging, moves it, and handles keyboard and mouse pin in
   vi.spyOn(diagram.parentElement!, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 840, 711),
   );
-  const palette = screen.getByRole("button", { name: "ADS1115 を配置" });
-  fireEvent.pointerDown(palette, { button: 0, clientX: 20, clientY: 8 });
-  fireEvent.pointerMove(window, { clientX: 180, clientY: 210 });
-  frame();
-  expect(screen.getByTestId("drag-preview").style.transform).toContain("95px");
-  fireEvent.pointerUp(window, { clientX: 180, clientY: 210 });
+  canvas.stroke.mockClear();
+  fireEvent.change(screen.getByRole("combobox", { name: "部品を追加" }), {
+    target: { value: "ads1115" },
+  });
+  expect(canvas.stroke).not.toHaveBeenCalled();
   const part = screen.getByTestId("part-ads1115");
   const handle = within(part).getByRole("button", {
     name: "ADS1115 を選択または移動",
   });
   vi.spyOn(part, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(95, 185, 171, 99),
+    new DOMRect(39, 93, 171, 99),
   );
   fireEvent.pointerDown(handle, { button: 0, clientX: 180, clientY: 210 });
   fireEvent.pointerMove(window, { clientX: 290, clientY: 310 });
   frame();
-  expect(part.style.transform).toContain("110px, 100px");
+  expect(part.style.transform).toMatch(/translate3d\(1\d{2}/);
   fireEvent.pointerUp(window, { clientX: 290, clientY: 310 });
   expect(part.style.transform).toBe("");
-  expect(part.style.top).toBe("285px");
+  const droppedAt = parseFloat(part.style.top);
+  expect(droppedAt).toBeGreaterThan(93 + 95);
   fireEvent.keyDown(handle, { key: "ArrowDown" });
-  expect(part.style.top).toBe("301px");
+  expect(parseFloat(part.style.top)).toBe(droppedAt + 16);
 
   fireEvent.pointerDown(handle, { button: 0, clientX: 290, clientY: 310 });
   fireEvent.pointerMove(window, { clientX: 290, clientY: 389 });
   frame();
   fireEvent.keyDown(window, { key: "Escape" });
-  expect(part.style.top).toBe("301px");
+  expect(parseFloat(part.style.top)).toBe(droppedAt + 16);
   expect(part.style.transform).toBe("");
   const sda = within(part).getByRole("button", { name: "ADS1115 SDA 端子" });
   const scl = within(part).getByRole("button", { name: "ADS1115 SCL 端子" });
@@ -203,19 +211,22 @@ it("places a module by dragging, moves it, and handles keyboard and mouse pin in
   fireEvent.pointerMove(diagram, { clientX: 100, clientY: 130 });
   expect(canvas.setLineDash).toHaveBeenCalledWith([5, 5]);
   fireEvent.keyDown(window, { key: "Escape" });
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText(/を GPIO に接続/)).toBeNull();
   fireEvent.click(sda, { detail: 0 });
   fireEvent.click(screen.getByRole("button", { name: /^GPIO2 · 物理ピン3$/ }));
   fireEvent.pointerDown(scl, { button: 0 });
   fireEvent.pointerUp(
     screen.getByRole("button", { name: /^GPIO3 · 物理ピン5$/ }),
+    { button: 0 },
   );
   expect(screen.getByText("1 部品 · 2 本の信号線")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "SDA の配線を外す" }));
   expect(screen.getByText("1 部品 · 1 本の信号線")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "選択中の部品を外す" }));
   expect(screen.queryByTestId("part-ads1115")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "SEN0598 を配置" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "部品を追加" }), {
+    target: { value: "uart" },
+  });
   expect(screen.getByTestId("part-uart")).toBeTruthy();
 });
 
@@ -305,4 +316,71 @@ it("shows the microSD empty state and allows retry after a list failure", async 
   );
   fireEvent.click(screen.getByRole("button", { name: "Python で計測・保存" }));
   await screen.findByText("仮想 microSD に保存できませんでした。");
+});
+
+it("pans and zooms without moving parts and returns to the fit view", async () => {
+  mockApi();
+  render(<App />);
+  await screen.findByTestId("part-ads1115");
+  const diagram = screen.getByTestId("diagram");
+  const viewport = screen.getByRole("region", { name: "配線キャンバス" });
+  vi.spyOn(viewport, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 840, 711),
+  );
+  const initial = diagram.style.transform;
+  fireEvent.pointerDown(viewport, { button: 0, clientX: 80, clientY: 100 });
+  fireEvent.pointerMove(viewport, { clientX: 150, clientY: 180 });
+  expect(viewport.classList.contains("is-panning")).toBe(true);
+  expect(diagram.style.transform).not.toBe(initial);
+  fireEvent.pointerUp(viewport);
+  expect(viewport.classList.contains("is-panning")).toBe(false);
+  const moved = diagram.style.transform;
+  fireEvent.wheel(viewport, { clientX: 420, clientY: 350, deltaY: -120 });
+  expect(diagram.style.transform).not.toBe(moved);
+  fireEvent.wheel(viewport, {
+    clientX: 420,
+    clientY: 350,
+    deltaY: 3,
+    deltaMode: 1,
+  });
+  fireEvent.wheel(viewport, {
+    clientX: 420,
+    clientY: 350,
+    deltaY: 1,
+    deltaMode: 2,
+  });
+  fireEvent.wheel(viewport, { deltaX: 40 });
+  fireEvent.click(screen.getByRole("button", { name: "全体を表示" }));
+  expect(diagram.style.transform).toBe(initial);
+  fireEvent.keyDown(viewport, { key: "ArrowUp" });
+  expect(diagram.style.transform).not.toBe(initial);
+  fireEvent.keyDown(viewport, { key: "+" });
+  const enlarged = diagram.style.transform;
+  fireEvent.keyDown(viewport, { key: "-" });
+  expect(diagram.style.transform).not.toBe(enlarged);
+  fireEvent.keyDown(viewport, { key: "0" });
+  expect(diagram.style.transform).toBe(initial);
+  fireEvent.click(screen.getByRole("button", { name: "拡大" }));
+  expect(diagram.style.transform).not.toBe(initial);
+  fireEvent.click(screen.getByRole("button", { name: "縮小" }));
+  fireEvent.pointerDown(viewport, { button: 0, clientX: 80, clientY: 100 });
+  fireEvent.pointerMove(viewport, { clientX: 160, clientY: 180 });
+  fireEvent.keyDown(viewport, { key: "Escape" });
+  expect(viewport.classList.contains("is-panning")).toBe(false);
+});
+
+it("keeps a signal on one pin and blocks a GPIO already used by another terminal", async () => {
+  mockApi();
+  render(<App />);
+  const part = await screen.findByTestId("part-ads1115");
+  const sda = within(part).getByRole("button", { name: "ADS1115 SDA 端子" });
+  const sclPin = screen.getByRole("button", { name: /^GPIO3 · 物理ピン5$/ });
+  const initial = screen.getByRole("button", { name: /^GPIO2 · 物理ピン3$/ });
+  fireEvent.click(sda, { detail: 0 });
+  expect(sclPin.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(sclPin);
+  expect(screen.getByRole("alert").textContent).toContain("GPIO3 は使用中");
+  expect(sda.getAttribute("aria-description")).toBe("GPIO2 に接続済み");
+  fireEvent.click(initial);
+  expect(screen.getByText("2 部品 · 4 本の信号線")).toBeTruthy();
 });

@@ -13,8 +13,11 @@ async function dragPart(page: Page, from: Locator, x: number, y: number) {
   if (!stage) throw new Error("The drawing area is missing");
   await from.hover();
   await page.mouse.down();
-  await page.mouse.move(stage.x + x, stage.y + y, { steps: 15 });
-  return { x: stage.x + x, y: stage.y + y };
+  await page.mouse.move(
+    stage.x + (x * stage.width) / 840,
+    stage.y + (y * stage.height) / 711,
+    { steps: 15 },
+  );
 }
 
 test("tests the physical pin map and assigns wires by dragging", async ({
@@ -26,19 +29,10 @@ test("tests the physical pin map and assigns wires by dragging", async ({
   await page.getByLabel("配線プリセット").selectOption("empty");
   await expect(page.getByText("0 部品 · 0 本の信号線")).toBeVisible();
 
-  const placement = await dragPart(
-    page,
-    page.getByRole("button", { name: "ADS1115 を配置" }),
-    100,
-    140,
-  );
-  const preview = page.getByTestId("drag-preview");
-  await expect(preview).toContainText("ADS1115");
-  expect((await preview.boundingBox())?.x).toBeCloseTo(placement.x - 85);
+  await page
+    .getByRole("combobox", { name: "部品を追加" })
+    .selectOption("ads1115");
   const part = page.getByTestId("part-ads1115");
-  await expect(part).toHaveCount(0);
-  await page.mouse.up();
-  await expect(preview).toHaveCount(0);
   await expect(part).toBeVisible();
   const initialPosition = await part.boundingBox();
   await dragPart(
@@ -99,7 +93,7 @@ test("reports reverse wiring, an open wire, and SEN0598 frame errors", async ({
   await page.goto("/");
   await page.getByLabel("配線プリセット").selectOption("miswired");
   await page
-    .getByRole("button", { name: "SEN0598 を選択", exact: true })
+    .getByRole("button", { name: "SEN0598 を選択または移動", exact: true })
     .click();
   await page.getByRole("button", { name: "検証する" }).click();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText(
@@ -112,7 +106,7 @@ test("reports reverse wiring, an open wire, and SEN0598 frame errors", async ({
   );
   await page.getByLabel("配線プリセット").selectOption("bad-data");
   await page
-    .getByRole("button", { name: "SEN0598 を選択", exact: true })
+    .getByRole("button", { name: "SEN0598 を選択または移動", exact: true })
     .click();
   await page.getByRole("button", { name: "検証する" }).click();
   await expect(page.getByLabel("選択中のセンサー結果")).toContainText(
@@ -134,7 +128,7 @@ test("reports reverse wiring, an open wire, and SEN0598 frame errors", async ({
   );
 });
 
-test("round-trips a CLI scenario through JSON and preserves the theme", async ({
+test("round-trips a CLI scenario and follows the system appearance", async ({
   page,
 }) => {
   await page.goto("/");
@@ -158,16 +152,39 @@ test("round-trips a CLI scenario through JSON and preserves the theme", async ({
   await page.getByRole("button", { name: "配線 JSON を保存" }).click();
   expect((await download).suggestedFilename()).toBe("wiring.json");
 
-  await page.getByRole("button", { name: "ライトテーマにする" }).click();
-  await expect(page.locator("html")).not.toHaveClass("dark");
-  await page.reload();
+  const canvas = page.getByRole("region", { name: "配線キャンバス" });
+  await page.emulateMedia({ colorScheme: "light" });
+  const stageBackground = await canvas.evaluate((element) =>
+    getComputedStyle(element).getPropertyValue("--stage"),
+  );
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect
+    .poll(() =>
+      canvas.evaluate((element) =>
+        getComputedStyle(element).getPropertyValue("--stage"),
+      ),
+    )
+    .not.toBe(stageBackground);
   await expect(
-    page.getByRole("button", { name: "ダークテーマにする" }),
+    page.getByRole("heading", { name: "エミュレーター", exact: true }),
   ).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(
-    await page.locator("html").evaluate((element) => element.scrollWidth),
-  ).toBe(390);
+  await expect(page.getByRole("button", { name: /テーマ/ })).toHaveCount(0);
+  await expect(
+    page.getByRole("complementary", { name: "センサー部品" }),
+  ).toHaveCount(0);
+  for (const size of [
+    { width: 1512, height: 809 },
+    { width: 1024, height: 700 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(size);
+    expect(
+      await page.evaluate(() => ({
+        width: document.documentElement.scrollWidth,
+        height: document.documentElement.scrollHeight,
+      })),
+    ).toEqual(size);
+  }
 });
 
 test("runs Python, persists normal, faulty, and boundary measurements, and downloads the stored data", async ({
@@ -190,7 +207,7 @@ test("runs Python, persists normal, faulty, and boundary measurements, and downl
 
   await page.getByLabel("配線プリセット").selectOption("normal");
   await page
-    .getByRole("button", { name: "SEN0598 を選択", exact: true })
+    .getByRole("button", { name: "SEN0598 を選択または移動", exact: true })
     .click();
   await page.getByLabel("仮想センサーの応答（JSON）").fill('"ff 00 14 13"');
   await page.getByRole("button", { name: "応答を反映" }).click();
@@ -216,4 +233,68 @@ test("runs Python, persists normal, faulty, and boundary measurements, and downl
     status: "ok",
     values: { distance_mm: 20 },
   });
+});
+
+test("pans the background, zooms about the pointer, and reconnects at an enlarged scale", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const viewport = page.getByRole("region", { name: "配線キャンバス" });
+  const part = page.getByTestId("part-ads1115");
+  await expect(part).toBeVisible();
+  const initial = (await part.boundingBox())!;
+  const background = (await viewport.boundingBox())!;
+  const from = { x: background.x + 45, y: background.y + 45 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 55, from.y + 34, { steps: 8 });
+  await expect
+    .poll(async () => Math.round((await part.boundingBox())!.x - initial.x))
+    .toBe(55);
+  await page.mouse.up();
+  const moved = (await part.boundingBox())!;
+  expect(Math.round(moved.y - initial.y)).toBe(34);
+  const anchor = {
+    x: moved.x + moved.width / 2,
+    y: moved.y + moved.height / 2,
+  };
+  await page.mouse.move(anchor.x, anchor.y);
+  await page.mouse.wheel(0, -25);
+  await expect
+    .poll(async () => (await part.boundingBox())!.width)
+    .toBeGreaterThan(moved.width);
+  const enlarged = (await part.boundingBox())!;
+  expect(Math.abs(enlarged.x + enlarged.width / 2 - anchor.x)).toBeLessThan(1);
+  expect(Math.abs(enlarged.y + enlarged.height / 2 - anchor.y)).toBeLessThan(1);
+  await page.getByRole("button", { name: "全体を表示" }).click();
+  await expect
+    .poll(async () => (await part.boundingBox())!.width)
+    .toBe(initial.width);
+
+  await page.getByRole("button", { name: "拡大", exact: true }).click();
+  const sda = part.getByRole("button", { name: "ADS1115 SDA 端子" });
+  const occupied = page.getByRole("button", {
+    name: "GPIO3 · 物理ピン5",
+    exact: true,
+  });
+  const available = page.getByRole("button", {
+    name: "GPIO18 · 物理ピン12",
+    exact: true,
+  });
+  const beforeWire = await occupied.boundingBox();
+  await sda.hover();
+  await page.mouse.down();
+  await expect(page.getByText(/SDA を GPIO に接続/)).toBeVisible();
+  expect(await occupied.boundingBox()).toEqual(beforeWire);
+  await occupied.hover();
+  await page.mouse.up();
+  await expect(occupied).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("alert")).toContainText("GPIO3 は使用中");
+  expect(await occupied.boundingBox()).toEqual(beforeWire);
+  await available.click();
+  await expect(sda).toHaveAttribute("aria-description", "GPIO18 に接続済み");
+  await expect(
+    page.getByRole("button", { name: "GPIO2 · 物理ピン3", exact: true }),
+  ).not.toHaveClass(/is-wired/);
+  await expect(page.getByText("7 部品 · 12 本の信号線")).toBeVisible();
 });

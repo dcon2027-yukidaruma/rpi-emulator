@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { clampPart, type GridPoint } from "./workbench";
 
-export type PartDragKind = "new" | "move";
 export type StartPartDrag = (
   event: PointerEvent<HTMLButtonElement>,
   name: string,
-  kind: PartDragKind | null,
+  scale: number,
 ) => void;
 export type DraggedPart = {
   name: string;
-  kind: PartDragKind;
   point: GridPoint;
 };
 
-export function usePartDrag(
-  place: (name: string, point: GridPoint, kind: PartDragKind) => void,
-) {
+export function usePartDrag(place: (name: string, point: GridPoint) => void) {
   const surface = useRef<HTMLDivElement>(null);
   const cleanup = useRef<(() => void) | null>(null);
   const suppressClick = useRef(false);
@@ -23,24 +19,20 @@ export function usePartDrag(
 
   useEffect(() => () => cleanup.current?.(), []);
 
-  const startDrag: StartPartDrag = (event, name, kind) => {
+  const startDrag: StartPartDrag = (event, name, scale) => {
     if (event.button !== 0 || cleanup.current) return;
     suppressClick.current = false;
     const current = surface.current;
-    if (!kind || !current) return;
+    if (!current) return;
     const diagram: HTMLDivElement = current;
-    const dragKind: PartDragKind = kind;
     const handle = event.currentTarget;
     const start = { x: event.clientX, y: event.clientY };
     const pointer = event.pointerId;
     const handleBounds = handle.parentElement!.getBoundingClientRect();
-    const offset =
-      dragKind === "new"
-        ? { x: 85, y: 25 }
-        : {
-            x: start.x - handleBounds.left,
-            y: start.y - handleBounds.top,
-          };
+    const offset = {
+      x: start.x - handleBounds.left,
+      y: start.y - handleBounds.top,
+    };
     let frame = 0;
     let cursor = start;
     let moved = false;
@@ -48,8 +40,8 @@ export function usePartDrag(
 
     function position(origin: DOMRect, point: GridPoint) {
       return {
-        x: point.x - offset.x - origin.left,
-        y: point.y - offset.y - origin.top,
+        x: (point.x - offset.x - origin.left) / scale,
+        y: (point.y - offset.y - origin.top) / scale,
       };
     }
 
@@ -57,11 +49,10 @@ export function usePartDrag(
       if (!moved || frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        const point =
-          dragKind === "new"
-            ? { x: cursor.x - offset.x, y: cursor.y - offset.y }
-            : position(diagram.getBoundingClientRect(), cursor);
-        setDrag({ name, kind: dragKind, point });
+        setDrag({
+          name,
+          point: position(diagram.getBoundingClientRect(), cursor),
+        });
       });
     }
 
@@ -81,7 +72,6 @@ export function usePartDrag(
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", escape);
-      window.removeEventListener("scroll", queue, true);
       window.removeEventListener("blur", clear);
       cleanup.current = null;
     }
@@ -99,12 +89,12 @@ export function usePartDrag(
       const viewport = diagram.parentElement!.getBoundingClientRect();
       const { clientX: x, clientY: y } = next;
       if (
-        x >= Math.max(origin.left, viewport.left) &&
-        x <= Math.min(origin.right, viewport.right) &&
-        y >= Math.max(origin.top, viewport.top) &&
-        y <= Math.min(origin.bottom, viewport.bottom)
+        x >= viewport.left &&
+        x <= viewport.right &&
+        y >= viewport.top &&
+        y <= viewport.bottom
       ) {
-        place(name, clampPart(position(origin, { x, y })), dragKind);
+        place(name, clampPart(position(origin, { x, y })));
       }
     }
 
@@ -124,7 +114,6 @@ export function usePartDrag(
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", escape);
-    window.addEventListener("scroll", queue, true);
     window.addEventListener("blur", clear);
   };
 

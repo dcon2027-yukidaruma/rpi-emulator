@@ -1,22 +1,12 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   Cable,
-  CheckCircle2,
-  CircuitBoard,
   Download,
-  Gauge,
   HardDrive,
-  Moon,
-  Move,
   Play,
-  Plus,
-  Sun,
-  Thermometer,
   Trash2,
   Unplug,
   Upload,
-  Waves,
-  Weight,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,12 +16,13 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { usePartDrag, type PartDragKind } from "@/lib/part-drag";
+import { usePartDrag } from "@/lib/part-drag";
 import { cn } from "@/lib/utils";
 import { MicroSdPanel } from "./MicroSdPanel";
 import {
   capture,
   changeSample,
+  isPinOccupied,
   partInfo,
   placeDevice,
   presetLabels,
@@ -48,22 +39,9 @@ import {
   type Scenario,
   type Terminal,
 } from "@/lib/workbench";
-import { PartDragPreview, Workbench } from "./Workbench";
-
-const deviceIcons = {
-  ads1115: CircuitBoard,
-  ds18b20: Thermometer,
-  hx711_10kg: Weight,
-  hx711_5kg: Weight,
-  uart: Waves,
-  hc_sr04: Waves,
-  am2302: Gauge,
-} as const;
+import { Workbench } from "./Workbench";
 
 export function App() {
-  const [dark, setDark] = useState(
-    () => localStorage.getItem("rpi-emulator-theme") !== "light",
-  );
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [scenario, setScenario] = useState<Scenario>({ sensors: {} });
   const [preset, setPreset] = useState("normal");
@@ -85,12 +63,7 @@ export function App() {
   const input = useRef<HTMLInputElement>(null);
   const inspector = useRef<HTMLElement>(null);
   const generation = useRef(0);
-  const { surface, drag, startDrag, isDragClick } = usePartDrag(add);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-    localStorage.setItem("rpi-emulator-theme", dark ? "dark" : "light");
-  }, [dark]);
+  const { surface, drag, startDrag, isDragClick } = usePartDrag(movePart);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -120,13 +93,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (savedCapture && window.matchMedia?.("(max-width: 920px)").matches) {
-      inspector.current?.scrollIntoView({
-        block: "start",
-        behavior: "instant",
-      });
-    }
-  }, [savedCapture]);
+    if (inspector.current) inspector.current.scrollTop = 0;
+  }, [inspectorView, savedCapture]);
 
   function select(name: string | null) {
     setInspectorView("wiring");
@@ -175,14 +143,15 @@ export function App() {
     select(Object.keys(next.sensors)[0] ?? null);
   }
 
-  function add(name: string, point?: GridPoint, kind: PartDragKind = "new") {
+  function add(name: string) {
     if (!catalog) return;
-    if (kind === "new") {
-      const next = placeDevice(scenario, catalog, name);
-      if (next !== scenario) apply(next);
-    }
-    if (point) setLayout((previous) => ({ ...previous, [name]: point }));
+    apply(placeDevice(scenario, catalog, name));
     select(name);
+  }
+
+  function movePart(name: string, point: GridPoint) {
+    setLayout((previous) => ({ ...previous, [name]: point }));
+    if (name !== active) select(name);
   }
 
   function start(terminal: Terminal) {
@@ -193,7 +162,13 @@ export function App() {
 
   function connect(bcm: number) {
     if (!pending) return;
-    apply(wire(scenario, pending, bcm));
+    if (isPinOccupied(scenario, pending, bcm)) {
+      setError(`GPIO${bcm} は使用中です。空いているピンを選んでください。`);
+      return;
+    }
+    const next = wire(scenario, pending, bcm);
+    if (next !== scenario) apply(next);
+    else setError("");
     setPending(null);
     setPreview(null);
   }
@@ -247,6 +222,11 @@ export function App() {
     }
   }
 
+  const unplaced = catalog
+    ? Object.keys(catalog.devices).filter(
+        (name) => !Object.hasOwn(scenario.sensors, name),
+      )
+    : [];
   const selected = active ? scenario.sensors[active] : undefined;
   const selectedReport = active ? report?.[active] : undefined;
   const numberOk = Object.values(report ?? {}).filter(
@@ -259,15 +239,7 @@ export function App() {
         配線作業台へ移動
       </a>
       <header className="topbar">
-        <div className="identity">
-          <span className="brand-mark">
-            <CircuitBoard size={21} />
-          </span>
-          <div>
-            <h1>GPIO エミュレーター</h1>
-            <p>Raspberry Pi 4 ワークベンチ</p>
-          </div>
-        </div>
+        <h1>エミュレーター</h1>
         <div className="top-actions">
           <input
             hidden
@@ -295,14 +267,6 @@ export function App() {
           >
             <Download /> <span>JSON 保存</span>
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={dark ? "ライトテーマにする" : "ダークテーマにする"}
-            onClick={() => setDark(!dark)}
-          >
-            {dark ? <Sun /> : <Moon />}
-          </Button>
         </div>
       </header>
 
@@ -328,131 +292,96 @@ export function App() {
         </main>
       ) : (
         <main className="workspace">
-          <aside className="palette" aria-label="センサー部品">
-            <div className="rail-heading">
-              <h2>部品</h2>
-            </div>
-            <div className="palette-list">
-              {Object.entries(partInfo).map(([name, part]) => {
-                const placed = Object.hasOwn(scenario.sensors, name);
-                const Icon = deviceIcons[name as keyof typeof deviceIcons];
-                return (
-                  <button
-                    type="button"
-                    key={name}
-                    onPointerDown={(event) => {
-                      startDrag(event, name, placed ? null : "new");
-                    }}
-                    className={cn(
-                      "palette-card",
-                      active === name && "is-active",
-                      !placed && "is-placeable",
-                    )}
-                    aria-label={`${part.title} ${placed ? "を選択" : "を配置"}`}
-                    onClick={(event) => {
-                      if (!isDragClick(event)) add(name);
-                    }}
-                  >
-                    <span
-                      className="palette-icon"
-                      style={{ color: part.color }}
-                    >
-                      <Icon size={18} />
-                    </span>
-                    <span>
-                      <strong>{part.title}</strong>
-                      <small>{part.detail}</small>
-                    </span>
-                    {placed ? (
-                      <CheckCircle2 size={14} className="palette-check" />
-                    ) : (
-                      <Plus size={15} />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="rail-foot">
-              <Move size={14} aria-hidden="true" /> ドラッグまたはクリックで配置
-            </div>
-          </aside>
-
           <section
             id="workbench-main"
             className="board-panel"
+            tabIndex={-1}
             aria-label="配線と検証"
           >
-            <div className="board-toolbar">
-              <div className="stage-caption">
-                <span className="stage-icon">
-                  <Cable size={16} />
-                </span>
-                <div>
-                  <h2>配線作業台</h2>
-                  <p>
-                    {Object.keys(scenario.sensors).length} 部品 ·{" "}
-                    {wireCount(scenario)} 本の信号線
-                  </p>
+            <div className="board-controls">
+              <div className="board-toolbar">
+                <p className="board-count">
+                  {Object.keys(scenario.sensors).length} 部品 ·{" "}
+                  {wireCount(scenario)} 本の信号線
+                </p>
+                <div className="stage-actions">
+                  {unplaced.length > 0 && (
+                    <NativeSelect
+                      aria-label="部品を追加"
+                      value=""
+                      disabled={busy}
+                      onChange={(event) => add(event.currentTarget.value)}
+                    >
+                      <NativeSelectOption value="" disabled>
+                        部品を追加
+                      </NativeSelectOption>
+                      {unplaced.map((name) => (
+                        <NativeSelectOption key={name} value={name}>
+                          {partInfo[name].title}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  )}
+                  <NativeSelect
+                    aria-label="配線プリセット"
+                    value={preset}
+                    disabled={busy}
+                    onChange={(event) => {
+                      const name = event.currentTarget.value;
+                      void perform(
+                        () => request<Scenario>(`/api/preset/${name}`),
+                        (next) => replace(next, name),
+                      );
+                    }}
+                  >
+                    <NativeSelectOption value="custom" disabled>
+                      編集中の配線
+                    </NativeSelectOption>
+                    {catalog.presets.map((name) => (
+                      <NativeSelectOption key={name} value={name}>
+                        {presetLabels[name]}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                  <Button
+                    variant="outline"
+                    disabled={busy || recording}
+                    onClick={() => {
+                      void perform(
+                        () => validate(scenario),
+                        ({ readings }) => {
+                          setReport(readings);
+                          setInspectorView("wiring");
+                        },
+                      );
+                    }}
+                  >
+                    検証する
+                  </Button>
+                  <Button
+                    className="run-button"
+                    disabled={busy || recording}
+                    onClick={() => void runRecording()}
+                  >
+                    <Play size={16} aria-hidden="true" />{" "}
+                    {recording ? "計測・保存中…" : "Python で計測・保存"}
+                  </Button>
                 </div>
               </div>
-              <div className="stage-actions">
-                <NativeSelect
-                  aria-label="配線プリセット"
-                  value={preset}
-                  disabled={busy}
-                  onChange={(event) => {
-                    const name = event.currentTarget.value;
-                    void perform(
-                      () => request<Scenario>(`/api/preset/${name}`),
-                      (next) => replace(next, name),
-                    );
-                  }}
-                >
-                  <NativeSelectOption value="custom" disabled>
-                    編集中の配線
-                  </NativeSelectOption>
-                  {catalog.presets.map((name) => (
-                    <NativeSelectOption key={name} value={name}>
-                      {presetLabels[name]}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-                <Button
-                  variant="outline"
-                  disabled={busy || recording}
-                  onClick={() => {
-                    void perform(
-                      () => validate(scenario),
-                      ({ readings }) => {
-                        setReport(readings);
-                        setInspectorView("wiring");
-                      },
-                    );
-                  }}
-                >
-                  検証する
-                </Button>
-                <Button
-                  className="run-button"
-                  disabled={busy || recording}
-                  onClick={() => void runRecording()}
-                >
-                  <Play size={16} aria-hidden="true" />{" "}
-                  {recording ? "計測・保存中…" : "Python で計測・保存"}
-                </Button>
+              <div className="board-notices">
+                {error && (
+                  <p className="error-banner" role="alert">
+                    {error}
+                  </p>
+                )}
+                {pending && (
+                  <p className="wire-prompt" role="status">
+                    {partInfo[pending.device].title} の{" "}
+                    {pending.role.toUpperCase()} を GPIO に接続 · Esc で解除
+                  </p>
+                )}
               </div>
             </div>
-            {error && (
-              <p className="error-banner" role="alert">
-                {error}
-              </p>
-            )}
-            {pending && (
-              <p className="wire-prompt" role="status">
-                {partInfo[pending.device].title} の {pending.role.toUpperCase()}{" "}
-                を GPIO に接続 · Esc で解除
-              </p>
-            )}
             <Workbench
               surface={surface}
               drag={drag}
@@ -465,7 +394,7 @@ export function App() {
               pending={pending}
               preview={preview}
               onSelect={select}
-              onPlace={add}
+              onPlace={movePart}
               onTerminal={start}
               onConnect={connect}
               onPreview={setPreview}
@@ -544,11 +473,7 @@ export function App() {
                                 <strong>{role.toUpperCase()}</strong>
                                 <small>指定 GPIO{expected.bcm}</small>
                               </div>
-                              <Badge
-                                variant={
-                                  bcm === expected.bcm ? "default" : "outline"
-                                }
-                              >
+                              <Badge variant="outline">
                                 {bcm == null ? "未接続" : `GPIO${bcm}`}
                               </Badge>
                               <Button
@@ -654,9 +579,6 @@ export function App() {
               </>
             )}
           </aside>
-          {drag?.kind === "new" && (
-            <PartDragPreview drag={drag} catalog={catalog} />
-          )}
         </main>
       )}
     </div>
