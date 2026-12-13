@@ -5,7 +5,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM ghcr.io/astral-sh/uv:0.11.3 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
 FROM python:3.13-slim-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends qemu-system-arm qemu-utils mtools device-tree-compiler && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /usr/local/bin/uv
