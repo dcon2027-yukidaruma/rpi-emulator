@@ -107,7 +107,7 @@ wheels = [
 
 [[package]]
 name = "rpi-emulator"
-version = "0.3.0"
+version = "0.3.1"
 source = { editable = "." }
 dependencies = [
     { name = "yukimiru-client" },
@@ -121,7 +121,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "yukimiru-client", url = "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/offline-83d3f6152b88/yukimiru_client-0.3.0-py3-none-any.whl" }]
+requires-dist = [{ name = "yukimiru-client", url = "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/offline-22edb6390e0f/yukimiru_client-0.3.1-py3-none-any.whl" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -157,10 +157,10 @@ wheels = [
 
 [[package]]
 name = "yukimiru-client"
-version = "0.3.0"
-source = { url = "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/offline-83d3f6152b88/yukimiru_client-0.3.0-py3-none-any.whl" }
+version = "0.3.1"
+source = { url = "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/offline-22edb6390e0f/yukimiru_client-0.3.1-py3-none-any.whl" }
 wheels = [
-    { url = "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/offline-83d3f6152b88/yukimiru_client-0.3.0-py3-none-any.whl", hash = "sha256:1f3936eabd904790fb03bb3aaefd1a0874e0d59a4cc7ee8214aba56c69bfd137" },
+    { url = "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/offline-22edb6390e0f/yukimiru_client-0.3.1-py3-none-any.whl", hash = "sha256:faf5e0cae60f2feda67c99dc15bf63db5feb70ae1d084fd9af037cbbf437d6ff" },
 ]
 
 [package.metadata]

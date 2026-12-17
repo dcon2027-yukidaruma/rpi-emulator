@@ -23,10 +23,10 @@ ARTIFACTS = {
         "90ecad90745ae6eaaed5d3ae1641496ad076d77a9117a752ed98afbbd6ad92d4",
         650_000_000,
     ),
-    "yukimiru_client-0.3.0-py3-none-any.whl": (
+    "yukimiru_client-0.3.1-py3-none-any.whl": (
         "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/"
-        "offline-83d3f6152b88/yukimiru_client-0.3.0-py3-none-any.whl",
-        "1f3936eabd904790fb03bb3aaefd1a0874e0d59a4cc7ee8214aba56c69bfd137",
+        "offline-22edb6390e0f/yukimiru_client-0.3.1-py3-none-any.whl",
+        "faf5e0cae60f2feda67c99dc15bf63db5feb70ae1d084fd9af037cbbf437d6ff",
         100_000,
     ),
     "pyserial-3.5-py2.py3-none-any.whl": (
