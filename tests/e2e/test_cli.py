@@ -11,8 +11,8 @@ EXPECTED_WIRING = {
     "ads1115": {"sda": 2, "scl": 3},
     "ds18b20": {"data": 4},
     "uart": {"tx": 14, "rx": 15},
-    "hx711_10kg": {"dt": 5, "sck": 6},
-    "hx711_5kg": {"dt": 13, "sck": 19},
+    "hx711_10kg": {"dt": 13, "sck": 19},
+    "hx711_5kg": {"dt": 5, "sck": 6},
     "hc_sr04": {"trig": 23, "echo": 24},
     "am2302": {"data": 17},
 }
@@ -124,6 +124,17 @@ def test_each_sensor_reads_with_expected_wiring(invoke, tmp_path, wiring, sensor
         "mode": "simulate",
         "readings": {sensor: {"status": "ok", "values": EXPECTED_VALUES[sensor]}},
     }
+
+
+def test_hx711_rejects_the_previous_swapped_pin_map(invoke, tmp_path, wiring):
+    wiring["sensors"]["hx711_5kg"]["pins"] = {"dt": 13, "sck": 19}
+    wiring["sensors"]["hx711_10kg"]["pins"] = {"dt": 5, "sck": 6}
+    result = simulate_file(invoke, tmp_path, wiring)
+    assert result.returncode == 1, result.stderr
+    report = json.loads(result.stdout)["readings"]
+    for name, expected in (("hx711_5kg", 5), ("hx711_10kg", 13)):
+        assert report[name]["status"] == "wiring_error"
+        assert f"expected GPIO{expected}" in report[name]["error"]
 
 
 def test_editable_pin_scenario_runs_without_network(invoke, tmp_path, wiring):

@@ -24,6 +24,22 @@ test("tests the physical pin map and assigns wires by dragging", async ({
   page,
 }) => {
   await page.goto("/");
+  for (const [capacity, dt, sck] of [
+    [5, 5, 6],
+    [10, 13, 19],
+  ]) {
+    const part = page.getByTestId(`part-hx711_${capacity}kg`);
+    for (const [role, gpio] of [
+      ["DT", dt],
+      ["SCK", sck],
+    ]) {
+      await expect(
+        part.getByRole("button", {
+          name: `HX711 · ${capacity} kg ${role} 端子`,
+        }),
+      ).toHaveAttribute("aria-description", `GPIO${gpio} に接続済み`);
+    }
+  }
   await page.getByRole("button", { name: "配線を検証" }).click();
   await expect(page.getByText("7 / 7 正常")).toBeVisible();
   await page.getByLabel("配線プリセット").selectOption("empty");
