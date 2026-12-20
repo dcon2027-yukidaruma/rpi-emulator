@@ -15,18 +15,18 @@ from urllib.request import urlopen
 
 GIB = 1024**3
 STATE = Path(".pi4")
-RELEASE = "2026-12-11"
+RELEASE = "2026-12-18"
 OS_NAME = f"{RELEASE}-raspios-trixie-arm64-lite.img.xz"
 ARTIFACTS = {
     "raspios-lite.img.xz": (
         f"https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-{RELEASE}/{OS_NAME}",
-        "90ecad90745ae6eaaed5d3ae1641496ad076d77a9117a752ed98afbbd6ad92d4",
+        "f825dceb1d0e3429b920a51cd21fb41a20d806e1f4c13290830c320729cc9ccf",
         650_000_000,
     ),
-    "yukimiru_client-0.3.2-py3-none-any.whl": (
+    "yukimiru_client-0.3.3-py3-none-any.whl": (
         "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/"
-        "offline-4d40f8f20a35/yukimiru_client-0.3.2-py3-none-any.whl",
-        "a2a4e6dd0517e00eacf1eb65296cf67323a7583e01f3d59832893112b44b3788",
+        "offline-a2ac3e082e1a/yukimiru_client-0.3.3-py3-none-any.whl",
+        "94924553a29f6caef05d3e2c0c4fd4d6fff196e08ddbf4abad5e5452f231dda8",
         100_000,
     ),
     "pyserial-3.5-py2.py3-none-any.whl": (

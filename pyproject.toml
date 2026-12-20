@@ -4,10 +4,10 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rpi-emulator"
-version = "0.3.2"
+version = "0.3.3"
 description = "Raspberry Pi 4 GPIO wiring emulator and local workbench"
 requires-python = ">=3.13,<3.14"
-dependencies = ["yukimiru-client==0.3.2"]
+dependencies = ["yukimiru-client==0.3.3"]
 
 [project.scripts]
 rpi-emulator = "rpi_emulator.cli:entrypoint"
@@ -16,7 +16,7 @@ rpi-emulator = "rpi_emulator.cli:entrypoint"
 dev = ["pytest>=9,<10", "pytest-cov>=7,<8", "ruff>=0.17,<1"]
 
 [tool.uv.sources]
-yukimiru-client = { url = "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/offline-4d40f8f20a35/yukimiru_client-0.3.2-py3-none-any.whl" }
+yukimiru-client = { url = "https://github.com/dcon2027-yukidaruma/yukimiru-client/releases/download/offline-a2ac3e082e1a/yukimiru_client-0.3.3-py3-none-any.whl" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rpi_emulator"]
