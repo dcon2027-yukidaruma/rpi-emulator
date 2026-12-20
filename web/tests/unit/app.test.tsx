@@ -54,7 +54,9 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
     canvas as never,
   );
-  vi.stubGlobal("PointerEvent", MouseEvent);
+  // Synthetic pointer events do not register active pointers in jsdom.
+  // Browser integration tests exercise actual pointer capture.
+  vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => {});
   vi.stubGlobal(
     "ResizeObserver",
     class {
