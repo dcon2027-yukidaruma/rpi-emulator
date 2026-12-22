@@ -13,7 +13,7 @@ const MIN_SCALE = 0.15;
 const MAX_SCALE = 3;
 const ZOOM_STEP = 1.25;
 
-function fit({ width, height }: { width: number; height: number }): View {
+function fitView({ width, height }: { width: number; height: number }): View {
   const scale = Math.max(
     MIN_SCALE,
     Math.min(1, (width - 24) / stage.width, (height - 24) / stage.height),
@@ -53,7 +53,7 @@ export function useDiagramView() {
     base: View;
     prior: View | null;
   } | null>(null);
-  const fitted = fit(size);
+  const fitted = fitView(size);
   const view = custom ?? fitted;
 
   useLayoutEffect(() => {
@@ -86,7 +86,7 @@ export function useDiagramView() {
             ? bounds.height
             : 1);
       const factor = Math.exp(-Math.max(-160, Math.min(160, delta)) * 0.004);
-      setCustom((current) => zoomAt(current ?? fit(size), anchor, factor));
+      setCustom((current) => zoomAt(current ?? fitView(size), anchor, factor));
     }
     surface.addEventListener("wheel", wheel, { passive: false });
     return () => surface.removeEventListener("wheel", wheel);

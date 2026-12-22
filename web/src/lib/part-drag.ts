@@ -71,7 +71,7 @@ export function usePartDrag(place: (name: string, point: GridPoint) => void) {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", escape);
+      window.removeEventListener("keydown", handleEscape);
       window.removeEventListener("blur", clear);
       cleanup.current = null;
     }
@@ -102,7 +102,7 @@ export function usePartDrag(place: (name: string, point: GridPoint) => void) {
       if (next.pointerId === pointer) clear();
     }
 
-    function escape(next: KeyboardEvent) {
+    function handleEscape(next: KeyboardEvent) {
       if (next.key === "Escape") {
         suppressClick.current = true;
         clear();
@@ -113,7 +113,7 @@ export function usePartDrag(place: (name: string, point: GridPoint) => void) {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", escape);
+    window.addEventListener("keydown", handleEscape);
     window.addEventListener("blur", clear);
   };
 
